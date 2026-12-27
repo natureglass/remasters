@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Remasters: play and make HD versions of Mega Drive games</title>
+<meta name="description" content="Open your own Mega Drive ROM in the browser and switch between the original and a fan-made HD remaster at any moment. Free, open source, and nothing is uploaded.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https: blob:; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta property="og:title" content="Remasters"><meta property="og:description" content="Switch any Mega Drive game between the original and HD, mid-jump."><meta property="og:image" content="https://remasters.amidar.dev/demo/after.webp">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="app/main.js">
+</head>
+<body data-view="welcome">
+<header>
+  <a class="brand" href="./">Remasters</a>
+  <nav aria-label="Sections"><button id="tab-play" aria-pressed="true">Play</button><button id="tab-studio" aria-pressed="false">Studio</button></nav>
+  <span id="game-name"></span>
+  <button id="open-top" class="quiet">Open a ROM</button>
+</header>
+
+<main>
+  <section id="welcome">
+    <div class="pitch">
+      <h1>One button between then and now</h1>
+      <p>Open a Mega Drive game you own and switch between the original and an HD remaster at any moment, even mid-jump. The game underneath never changes, only what you see and hear.</p>
+      <div class="actions"><button id="demo" class="main">Play the demo</button><button id="open" class="second">Open a ROM</button></div>
+      <p class="fine">Your ROM stays on this device. You can also drop it anywhere on this page.</p>
+      <p id="boot" role="status"></p>
+    </div>
+    <figure class="wipe" style="--x:50%">
+      <img src="demo/before.png" alt="Dragon's Castle as it looks on the console" width="1280" height="896">
+      <img src="demo/after.webp" alt="The same moment with the HD remaster" width="1280" height="896" class="after">
+      <input type="range" min="0" max="100" value="50" aria-label="Compare original and HD">
+      <figcaption>Dragon's Castle, a free homebrew game by Javier Degirolmo. Drag to compare.</figcaption>
+    </figure>
+  </section>
+
+  <section id="bench" hidden>
+    <div id="stage">
+      <div id="screen" tabindex="-1">
+        <canvas id="classic" width="320" height="224"></canvas>
+        <canvas id="hd" hidden></canvas>
+        <canvas id="pick" width="320" height="224" hidden></canvas>
+        <div id="split" hidden role="slider" tabindex="0" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+        <div id="cover" hidden><span></span></div>
+      </div>
+      <div id="desk">
+        <div id="lever" role="radiogroup" aria-label="Version">
+          <button role="radio" data-mode="classic" aria-checked="true">Classic</button>
+          <button role="radio" data-mode="split" aria-checked="false">Compare</button>
+          <button role="radio" data-mode="hd" aria-checked="false">HD</button>
+        </div>
+        <div class="tools">
+          <button id="pause">Pause</button><button id="save">Save</button><button id="load">Load</button>
+          <label class="vol">Volume <input id="volume" type="range" min="0" max="100" value="80"></label>
+          <button id="full">Full screen</button><button id="reset">Restart game</button>
+        </div>
+        <p id="hint">Arrow keys to move, Z X C for A B C, Enter for Start, H to switch version. Gamepads work too.</p>
+      </div>
+      <div id="pad" aria-hidden="true"><div class="dpad"><i data-b="up"></i><i data-b="left"></i><i data-b="right"></i><i data-b="down"></i></div><button data-b="start" tabindex="-1">Start</button><div class="abc"><button data-b="a" tabindex="-1">A</button><button data-b="b" tabindex="-1">B</button><button data-b="c" tabindex="-1">C</button></div></div>
+    </div>
+    <aside id="side-play"></aside>
+    <aside id="side-studio" hidden></aside>
+  </section>
+</main>
+
+<footer>
+  <p>Made for fun. Not connected to Sega or any game's owner. Only use games you have the right to play.</p>
+  <p><a id="code" href="#">Source code</a> <a id="packs" href="#">Approved remasters</a> <a href="licences.html">Licences</a></p>
+</footer>
+<div id="toasts" role="status" aria-live="polite"></div>
+<input type="file" id="file" hidden>
+<div id="drop" hidden><p>Drop a ROM, a remaster or painted sheets</p></div>
+<script type="module" src="app/main.js"></script>
+</body>
+</html>

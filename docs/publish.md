@@ -1,0 +1,40 @@
+# Putting it online
+
+You need two repositories on GitHub: `remasters` (this one) and `remasters-packs`.
+
+## 1. Push both
+
+Create two empty public repositories, then in each folder:
+
+```
+git init -b main
+git add .
+git commit -m "First version"
+git remote add origin https://github.com/natureglass/remasters.git
+git push -u origin main
+```
+
+Use `remasters-packs.git` for the second.
+
+## 2. The site
+
+1. In `remasters`, open Settings, Pages. Source: **Deploy from a branch**, branch **main**, folder **/ (root)**.
+2. At your domain provider, add a DNS record for `amidar.dev`: type **CNAME**, name **remasters**, target **natureglass.github.io.** (with the dot).
+3. Back in Settings, Pages, the custom domain should read `remasters.amidar.dev`. When the check passes, turn on **Enforce HTTPS**. The site needs HTTPS to work.
+
+## 3. The packs
+
+In `remasters-packs`:
+
+1. Settings, General, Features: turn on **Discussions**. Optional: add a category called **Remasters**. Otherwise votes go under General.
+2. Settings, Actions, General, Workflow permissions: **Read and write permissions**.
+3. Settings, Pages, Source: **GitHub Actions**.
+4. Actions, **Publish list and votes**, Run workflow.
+
+It then runs after every change and every six hours. GitHub pauses timed jobs in public repositories after 60 days without activity; running it once by hand starts it again.
+
+Until this repository is online the site uses the copy of the demo remaster in `demo/packs`.
+
+## Moving things
+
+Addresses are in `app/config.js`. If the packs outgrow GitHub Pages, change the first entry of `packIndexes`.
