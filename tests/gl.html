@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>Renderer test</title><canvas id="c"></canvas>
+<script type="module">
+import { createCore, BUTTONS as B } from '../app/core.js'; import { Capture } from '../app/capture.js'; import { Compositor } from '../app/hd/compositor.js'; import { Matcher } from '../app/hd/matcher.js';
+const bytes = async u => new Uint8Array(await (await fetch(u)).arrayBuffer());
+window.match = async (rom, frames, every) => {
+  const core = await createCore(await bytes('../app/core.wasm')); core.start(await bytes(rom));
+  const comp = window.comp ??= new Compositor(document.getElementById('c')), m = new Matcher(); m.setPacks([]);
+  const r = { rom, checked: 0, withPicture: 0, badFrames: 0, badPixels: 0, first: null }; let buf;
+  for (let f = 0; f < frames; f++) {
+    core.frame(f < 1200 && f % 60 < 6 ? B.start : f % 90 < 60 ? B.right : f % 90 < 70 ? B.c : 0);
+    if (f % every) continue; buf = core.capture(buf); const c = new Capture(buf, core.layout); if (!c.usable) continue;
+    comp.render(c, m, m.frame(c), { scale: 1 }); const { w, h, p } = comp.pixels(); let bad = 0; const seen = new Set();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = ((h - 1 - y) * w + x) * 4, o = (y * 320 + x) * 4; if (seen.size < 9) seen.add(p[i] << 16 | p[i + 1] << 8 | p[i + 2]);
+      if (Math.abs(p[i] - c.screen[o + 2]) > 2 || Math.abs(p[i + 1] - c.screen[o + 1]) > 2 || Math.abs(p[i + 2] - c.screen[o]) > 2) { bad++; r.first ??= { f, x, y, got: [...p.slice(i, i + 3)], want: [c.screen[o + 2], c.screen[o + 1], c.screen[o]] }; } }
+    r.checked++; if (seen.size > 8) r.withPicture++; if (bad) { r.badFrames++; r.badPixels += bad; }
+  }
+  return r;
+};
+window.ready = true;
+</script>

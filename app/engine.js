@@ -1,0 +1,96 @@
+// The running game: talks to the worker, keeps time, plays sound and draws both versions.
+import { Capture } from './capture.js';
+import { Compositor } from './hd/compositor.js';
+import { Matcher } from './hd/matcher.js';
+import { whenTrue, channelMask } from './hd/pack.js';
+import { Input } from './input.js';
+
+const here = f => new URL(f, import.meta.url);
+
+export class Engine extends EventTarget {
+  constructor(classic, hd) {
+    super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
+    this.matcher = new Matcher(); this.matcher.setPacks([]); this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
+    this.calls = new Map(); this.seq = 0; this.scale = 4;
+  }
+  async init() {
+    try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
+    this.hdCanvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.emit('trouble', 'The graphics driver restarted. Reload the page to carry on; your last save is safe.'); });
+    this.audio = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    await this.audio.audioWorklet.addModule(here('./audio-worklet.js'));
+    this.out = new AudioWorkletNode(this.audio, 'remasters-out', { outputChannelCount: [2] }); this.gain = this.audio.createGain(); this.gain.gain.value = this.volume; this.out.connect(this.gain).connect(this.audio.destination);
+    this.worker = new Worker(here('./worker.js'), { type: 'module' });
+    this.worker.onmessage = ({ data: d }) => { const c = this.calls.get(d.id); if (!c) return; if (d.progress !== undefined) return c.progress?.(d.progress); this.calls.delete(d.id); d.error ? c.no(new Error(d.error)) : c.yes(d.ok); };
+    this.worker.onerror = e => this.emit('trouble', 'The emulator could not start: ' + (e.message || 'unknown problem'));
+    const wasm = await (await fetch(here('./core.wasm'))).arrayBuffer();
+    this.layout = await this.call('init', { wasm, rate: this.audio.sampleRate });
+  }
+  emit(n, detail) { this.dispatchEvent(new CustomEvent(n, { detail })); }
+  call(job, data = {}, transfer = [], progress) { const id = ++this.seq; return new Promise((yes, no) => { this.calls.set(id, { yes, no, progress }); this.worker.postMessage({ id, job, ...data }, transfer); }); }
+
+  async start(rom, region = 0) {
+    await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
+  }
+  play() { if (this.running || !this.loaded) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.replay?.resume?.(); this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
+  async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); this.emit('state'); }
+  toggle() { return this.running ? this.stop() : this.play(); }
+
+  tick(t) {
+    if (!this.running) return; this.raf = requestAnimationFrame(t => this.tick(t));
+    const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 1 / this.hz; this.last = t;
+    this.dts.push(dt); if (this.dts.length > 40) this.dts.shift();
+    // too slow for full HD: draw at half the detail rather than stutter
+    if (this.mode !== 'classic' && this.scale > 2 && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.scale = 2; this.slow = true; this.lag = 0; this.emit('slower'); } } else this.lag = 0;
+    if (this.pending) { this.acc += dt * this.hz; this.acc = Math.min(this.acc, 3); return; }
+    const mid = [...this.dts].sort((a, b) => a - b)[this.dts.length >> 1]; // on a matching display, one frame per refresh
+    if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
+    const n = Math.min(4, Math.floor(this.acc + 1e-6)); if (n < 1) return; this.acc -= n; this.pending = this.advance(n).catch(e => { this.emit('trouble', e.message); }).finally(() => { this.pending = null; });
+  }
+  async advance(n = 1) {
+    const pads = []; for (let i = 0; i < n; i++) { if (this.replay) { const r = this.replay; if (r.at >= r.pads.length / 2) { this.replay = null; this.emit('replayed'); } else { pads.push([r.pads[r.at * 2], r.pads[r.at * 2 + 1]]); r.at++; continue; } } pads.push(this.input.read()); }
+    const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
+    const { cap, audio, ram } = await this.call('run', { pads, back: this.back, ram: needRam }, this.back ? [this.back] : []);
+    if (this.running && !this.silent) this.out.port.postMessage(audio, [audio.buffer]);
+    this.show(cap, ram);
+  }
+  async step() { await this.stop(); await this.advance(1); }
+  async refresh() { if (this.loaded && !this.running) { await this.pending; if (this.cap) this.show(this.cap, this.ram, true); } }
+
+  show(buf, ram, again) {
+    if (!again) this.back = this.cap; this.cap = buf; this.ram = ram ?? this.ram;
+    const c = this.c = new Capture(buf, this.layout); if (!c.w) return;
+    if (c.w !== this.classic.width || c.h !== this.classic.height) { this.classic.width = c.w; this.classic.height = c.h; this.emit('size', { w: c.w, h: c.h }); }
+    if (!this.img || this.img.width !== c.w || this.img.height !== c.h) this.img = this.cx.createImageData(c.w, c.h);
+    const d = this.img.data, s = c.screen; for (let y = 0, o = 0; y < c.h; y++) for (let x = 0, i = y * 1280; x < c.w; x++, i += 4, o += 4) { d[o] = s[i + 2]; d[o + 1] = s[i + 1]; d[o + 2] = s[i]; d[o + 3] = 255; }
+    this.cx.putImageData(this.img, 0, 0);
+    // The HD canvas lies on top of the original one. A few frames can't be rebuilt
+    // (see core/capture.h); then it steps aside and the original shows through.
+    const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram) : null;
+    const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale });
+    if (this.hdCanvas.hidden === showHd) this.hdCanvas.hidden = !showHd;
+    this.rules(); this.emit('frame', c);
+  }
+  setMode(m) { this.mode = m; this.emit('mode', m); this.rules(); return this.refresh(); }
+
+  // stack: [{ pack, exact }] with the preferred pack first
+  async setPacks(stack, progress) {
+    const was = this.running; await this.stop();
+    try {
+      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.scale = this.slow ? 2 : Math.max(2, Math.min(4, ...stack.map(s => s.pack.json.scale), stack.length ? 4 : 2));
+      this.music.forEach(m => { m.el.pause(); URL.revokeObjectURL(m.el.src); }); this.music = [];
+      for (const { pack, exact } of stack) if (exact) for (const m of pack.json.music || []) { const el = new Audio(URL.createObjectURL(await pack.file(m.file))); el.loop = m.loop !== false; el.volume = Math.min(1, (m.volume ?? 1) * this.volume); this.music.push({ m, el, on: false }); }
+    } finally { if (was) this.play(); else await this.refresh(); }
+  }
+  rules() {
+    let mask = 0, taken = false;
+    for (const t of this.music) {
+      const on = !taken && this.mode !== 'classic' && whenTrue(t.m.when, this.ram, true); if (on) { taken = true; mask |= channelMask(t.m.mute); }
+      if (on !== t.on) { t.on = on; if (on) { t.el.currentTime = 0; if (this.running) t.el.play().catch(() => {}); } else t.el.pause(); }
+    }
+    if (mask !== this.mask) { this.mask = mask; this.call('mute', { mask }); }
+  }
+  setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.music.forEach(t => { t.el.volume = Math.min(1, (t.m.volume ?? 1) * v); }); }
+  async saveState() { return this.call('save'); }
+  async loadState(state) { await this.pending; await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
+  async look() { const { cap, ram } = await this.call('look', { back: this.back }, this.back ? [this.back] : []); this.show(cap, ram); }
+}
