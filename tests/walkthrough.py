@@ -2,8 +2,11 @@
 import os, sys, tempfile, wave, struct, math
 from browser import launch, serve, sync_playwright, ROOT
 T = tempfile.mkdtemp(); fails = []; errors = []
+pg = None
 def ok(name, v, info=''):
     print(('ok   ' if v else 'FAIL ') + name, info if not v else ''); v or fails.append(name)
+    # an element printed as text, on whatever is on the screen now
+    if pg and not pg.is_closed() and pg.evaluate("document.body?.innerText.includes('[object')"): print('FAIL  "[object" on the page, at: ' + name); fails.append(name)
 with sync_playwright() as p:
     b = launch(p); u = serve(); cx = b.new_context(viewport={'width': 1366, 'height': 768}, accept_downloads=True); pg = cx.new_page()
     pg.on('pageerror', lambda e: errors.append(str(e))); pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'look like a Mega Drive ROM' not in m.text and 'ERR_' not in m.text and '404' not in m.text else None); pg.on('dialog', lambda d: d.accept())
@@ -40,6 +43,9 @@ with sync_playwright() as p:
     # click the hero on the paused screen
     hero = ev("(() => { const o = remasters.studio.found().sort((a, b) => b.F.pieces.length - a.F.pieces.length)[0], c = remasters.engine.c, r = document.querySelector('#screen').getBoundingClientRect(); return o && [o.F.obj.id, r.left + (o.x + o.F.frame.size[0] / 2) / c.w * r.width, r.top + (o.y + o.F.frame.size[1] / 2) / c.h * r.height]; })()")
     pg.mouse.click(hero[1], hero[2]); pg.wait_for_timeout(300); ok('clicking a character selects it', ev('remasters.studio.sel?.o.id') == hero[0], hero); pg.screenshot(path=T + '/3-object.png')
+    # the list of extra sheets, for something outside the set
+    kept = ev("(() => { const g = remasters.studio.p.pages[0]; const was = g.name; g.name = 'extra-' + was; remasters.studio.step = 'sheets'; remasters.studio.draw(); return was; })()"); pg.wait_for_timeout(200)
+    ok('extra sheets are listed', ev("[...document.querySelectorAll('.panel h3')].some(e => e.textContent === 'Extra sheets' && e.parentNode.querySelectorAll('h3 ~ details').length)")); ev("n => { remasters.studio.p.pages[0].name = n; remasters.studio.step = 'objects'; remasters.studio.draw(); }", kept)
     # effects
     until("remasters.studio.sel"); base = ev("remasters.engine.stack.length"); pg.click('text=Add an explosion'); ok('an effect plays its moment over and over', until("remasters.engine.reel && remasters.engine.running", 60000)); at = [ev("remasters.engine.reel.at")]; back = 0
     for _ in range(80):

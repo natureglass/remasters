@@ -2,7 +2,7 @@
 export function h(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const k in props || {}) { const v = props[k]; if (v === undefined || v === null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected') e[k] = v; else e.setAttribute(k, v === true ? '' : v); }
-  e.append(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false)); return e;
+  e.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false)); return e;
 }
 export const $ = s => document.querySelector(s);
 export function toast(text, bad) { const p = h('p', { class: bad ? 'bad' : '' }, text); $('#toasts').append(p); setTimeout(() => p.remove(), bad ? 9000 : 4500); }
