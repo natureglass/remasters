@@ -4,6 +4,23 @@ const ERR = 8; // WASI "bad file": the core never needs a real file system
 export const BUTTONS = { up: 1, down: 2, left: 4, right: 8, b: 0x10, c: 0x20, a: 0x40, start: 0x80, z: 0x100, y: 0x200, x: 0x400, mode: 0x800 };
 export const STATE_SIZE = 0xfd000;
 
+// A recording's list of memory changes: [first frame, frame after the last, address, value].
+export function pokes(set, poke) {
+  const all = [...(set || [])].sort((a, b) => a[0] - b[0]); let live = [], n = 0;
+  return i => { while (n < all.length && all[n][0] <= i) live.push(all[n++]); if (live.length) { live = live.filter(s => s[1] > i); for (const s of live) poke(s[2], s[3]); } };
+}
+const INITIAL = 100663296; // --initial-memory in core/build.sh
+const PAGE = 1024; // in steps of four bytes
+const differs = (a, p, b, q) => { for (let i = 0; i < PAGE; i++) if (a[p + i] !== b[q + i]) return true; return false; };
+// Follows every page that has changed since the start of the game.
+function track(m) { const live = m.words(); for (const p of m.rest) if (differs(live, p, m.base, m.at.get(p))) { m.rest.delete(p); m.pages.push(p); m.last.push(m.base.slice(m.at.get(p), m.at.get(p) + PAGE)); } return live; }
+// Everything the machine consists of, without the cartridge, the picture and the logs.
+function machine(x) {
+  let view; const words = () => view?.buffer === x.memory.buffer ? view : (view = new Int32Array(x.memory.buffer)), size = PAGE * 4, skip = []; for (let i = 2; i < 14; i += 2) skip.push([x.rm_mem(i), x.rm_mem(i) + x.rm_mem(i + 1)]);
+  const free = [x.rm_mem(14) + size, INITIAL]; if (new Int32Array(x.memory.buffer).subarray(Math.ceil(free[0] / 4), free[1] / 4).every(v => v === 0)) skip.push(free);
+  const mem = words(), rest = new Set(), at = new Map(), keep = []; for (let a = 0; a < x.memory.buffer.byteLength; a += size) { if (skip.some(([s, e]) => a >= s && a + size <= e)) continue; const p = a >> 2; at.set(p, keep.length * PAGE); keep.push(p); rest.add(p); }
+  const base = new Int32Array(keep.length * PAGE); keep.forEach((p, i) => base.set(mem.subarray(p, p + PAGE), i * PAGE)); return { words, rest, at, base, pages: [], last: [] };
+}
 export async function createCore(wasm) {
   const wasi = {
     fd_close: () => ERR, fd_fdstat_get: () => ERR, fd_fdstat_set_flags: () => ERR,
@@ -11,8 +28,8 @@ export async function createCore(wasm) {
     fd_seek: () => ERR, fd_write: () => ERR, path_open: () => ERR,
     proc_exit: code => { throw new Error('The emulator stopped (' + code + ')'); },
   };
-  const { instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
-  const x = instance.exports;
+  const { module, instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
+  let x = instance.exports, used = false, mask = 0, on = 1, moments = null;
   x._initialize();
   const mem = () => new Uint8Array(x.memory.buffer);
   const layout = {};
@@ -21,11 +38,13 @@ export async function createCore(wasm) {
   return {
     layout,
     start(rom, rate = 48000, region = 0) {
-      const p = x.rm_rom_buffer(rom.length);
+      // every game gets a fresh emulator: the smallest leftover from the one before would let recordings drift
+      if (used) { x = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi }).exports; x._initialize(); } used = true;
+      moments = null; const p = x.rm_rom_buffer(rom.length);
       mem().set(rom, p);
       const hz = x.rm_start(rate, region);
       if (!hz) throw new Error('The emulator could not read this ROM');
-      return hz;
+      x.rm_mute(mask); x.rm_capture(on); moments = machine(x); return hz;
     },
     frame(p1 = 0, p2 = 0, skip = 0) { return x.rm_frame(p1, p2, skip); },
     // interleaved stereo samples produced by the last frame
@@ -36,11 +55,29 @@ export async function createCore(wasm) {
       new Uint8Array(buf).set(new Uint8Array(x.memory.buffer, layout.base, layout.size));
       return buf;
     },
-    setCapture(on) { x.rm_capture(on ? 1 : 0); },
-    mute(mask) { x.rm_mute(mask); },
+    setCapture(v) { on = v ? 1 : 0; x.rm_capture(on); },
+    // sets one byte of work RAM, for recordings that use a cheat
+    poke(a, v) { mem()[x.rm_ram() + (a ^ 1)] = v; },
+    byte(a) { return mem()[x.rm_ram() + (a ^ 1)]; },
+    // No sound, for running fast. The game itself can't tell the difference.
+    silent(v) { x.rm_silent(v ? 1 : 0); },
+    mute(m) { mask = m; x.rm_mute(m); },
     reset() { x.rm_reset(); },
     save() { const n = x.rm_state_save(); return mem().slice(x.rm_state_buffer(), x.rm_state_buffer() + n); },
     load(state) { mem().set(state, x.rm_state_buffer()); return x.rm_state_load(); },
+    // An exact copy of the machine at this moment, for jumping back and trying something else. Unlike a save state
+    // it goes on without the slightest difference. Only for this run of the game. Pages that did not change since
+    // the moment before are shared, so many of them fit in memory.
+    snap() {
+      const m = moments, live = track(m); m.pages.forEach((p, i) => { if (differs(live, p, m.last[i], 0)) m.last[i] = live.slice(p, p + PAGE); }); return m.last.slice();
+    },
+    restore(s) { const m = moments, live = track(m); m.pages.forEach((p, i) => { const w = s[i] || m.base.subarray(m.at.get(p), m.at.get(p) + PAGE); live.set(w, p); m.last[i] = s[i] || w.slice(); }); },
+    // Which parts of the cartridge the game has used so far, one byte per word: 1 program, 2 data, 4 video, 8 sound.
+    log(mode) { x.rm_log(mode); },
+    forget() { mem().fill(0, x.rm_mem(10), x.rm_mem(10) + x.rm_mem(11)); },
+    romLog(n) { return mem().slice(x.rm_mem(0), x.rm_mem(0) + (n >> 1)); },
+    // Work memory: 1 read before it was written, 2 written, since log(2)
+    ramLog() { return mem().slice(x.rm_mem(1), x.rm_mem(1) + 0x10000); },
     // 64 KB work RAM in the console's byte order
     ram() {
       const r = mem().slice(x.rm_ram(), x.rm_ram() + 0x10000);

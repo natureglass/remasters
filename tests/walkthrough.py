@@ -15,6 +15,7 @@ with sync_playwright() as p:
         return False
     pg.goto(u + '/'); pg.wait_for_timeout(500); pg.screenshot(path=T + '/1-welcome.png')
     ok('no outside requests are needed for the page', ev("getComputedStyle(document.querySelector('h1')).fontFamily.includes('Archivo')"))
+    ok('the front page lists the games', until("document.querySelectorAll('#games-list h3').length > 0", 20000)); ok('with the version you need', 'You need' in ev("document.querySelector('#games-list').textContent"))
     pg.click('#demo'); ok('the demo opens in HD by itself', until("remasters.state.mode === 'hd' && remasters.state.stack.length === 1"))
     f0 = ev('remasters.engine.c?.frame'); pg.wait_for_timeout(1500); ok('the game runs', ev('remasters.engine.c.frame') > f0 + 30, ev('remasters.engine.c.frame') - f0)
     pg.keyboard.press('h'); ok('H switches to classic', ev("remasters.state.mode") == 'classic' and ev("document.querySelector('#hd').hidden || remasters.engine.mode === 'classic'")); pg.keyboard.press('h'); ok('and back to HD', ev('remasters.state.mode') == 'hd')
@@ -23,12 +24,13 @@ with sync_playwright() as p:
     pg.click('#pause'); pg.wait_for_timeout(200); a = ev('remasters.engine.c.frame'); pg.wait_for_timeout(300); ok('pause stops the game', a == ev('remasters.engine.c.frame')); pg.click('#pause')
     pg.click('text=Stop using'); ok('a remaster can be switched off', until('remasters.state.stack.length === 0')); pg.click('text=Use this'); ok('and on again', until('remasters.state.stack.length === 1'))
     # Studio
-    pg.click('#tab-studio'); pg.click('text=Start recording'); pg.wait_for_timeout(300)
-    for _ in range(5): pg.keyboard.press('Enter', delay=90); pg.wait_for_timeout(900)
-    if ev('remasters.engine.c.ncram') is None: pass
-    pg.keyboard.down('ArrowRight'); pg.wait_for_timeout(2500); pg.keyboard.press('c', delay=250); pg.wait_for_timeout(1500); pg.keyboard.up('ArrowRight'); pg.click('text=Stop recording')
-    ok('a recording is analysed', until("remasters.studio.scanning === null && remasters.studio.p.objects.length > 2", 60000), ev('remasters.studio.p.objects.length'))
-    big = ev("remasters.studio.p.objects.map(o => [o.id, o.frames.length, o.frames[0].size.join('x')])"); print('     found', big[:6]); pg.wait_for_timeout(700); pg.screenshot(path=T + '/2-objects.png')
+    pg.click('#tab-studio'); ok('what was played before counts', until("remasters.studio.leader?.played > 100", 20000)); pg.wait_for_timeout(1500); pg.screenshot(path=T + '/2-explore.png')
+    pg.click('text=Explore this game for me'); ok('it explores by itself', until("remasters.studio.leader.status().found > 300", 60000), ev('remasters.studio.leader.status()')); ok('and shows what it does', ev("!document.querySelector('#look').hidden && document.querySelectorAll('.bar').length > 0"))
+    pg.wait_for_timeout(int(os.environ.get('EXPLORE', 25)) * 1000); pg.screenshot(path=T + '/2-exploring.png'); st = ev('remasters.studio.leader.status()'); print('     ', {k: st[k] for k in ('graphics', 'levels', 'visited', 'moves', 'found', 'screens', 'life')})
+    pg.click('text=Stop exploring'); until('!remasters.studio.leader.running', 20000); pg.click('text=Go on to Paint'); ok('the finds are sorted out', until("!remasters.studio.busy && remasters.studio.p.objects.length > 2 && remasters.studio.p.pages?.length > 2", 120000), ev('[remasters.studio.busy, remasters.studio.p.objects.length]'))
+    pg.wait_for_timeout(1200); pg.screenshot(path=T + '/2-paint.png'); ok('the most useful sheets come first', 'biggest difference' in ev("document.querySelector('.panel').textContent"))
+    pg.click('.parts >> text=Objects'); pg.wait_for_timeout(300); big = ev("remasters.studio.p.objects.map(o => [o.id, o.frames.length, o.frames[0].size.join('x')])"); print('     found', big[:6]); pg.screenshot(path=T + '/2-objects.png')
+    pg.locator('.shelf button').first.click(); pg.wait_for_timeout(200); pg.click('text=Show it in the game'); pg.wait_for_timeout(300); ok('a moment of the game can be shown', until("remasters.studio.found().some(o => o.F.obj.id === remasters.studio.sel.o.id)", 30000)); pg.screenshot(path=T + '/3-moment.png')
     # click the hero on the paused screen
     hero = ev("(() => { const o = remasters.studio.found().sort((a, b) => b.F.pieces.length - a.F.pieces.length)[0], c = remasters.engine.c, r = document.querySelector('#screen').getBoundingClientRect(); return o && [o.F.obj.id, r.left + (o.x + o.F.frame.size[0] / 2) / c.w * r.width, r.top + (o.y + o.F.frame.size[1] / 2) / c.h * r.height]; })()")
     pg.mouse.click(hero[1], hero[2]); pg.wait_for_timeout(300); ok('clicking a character selects it', ev('remasters.studio.sel?.o.id') == hero[0], hero); pg.screenshot(path=T + '/3-object.png')
@@ -43,8 +45,8 @@ with sync_playwright() as p:
     fc.value.set_files(sheet); ok('a painted sheet comes back, even resized and without transparency', until("remasters.studio.sel.o.frames.every(f => f.hd[0])", 20000)); pg.wait_for_timeout(1500)
     corner = ev("(async () => { const b = await createImageBitmap(remasters.studio.sel.f.hd[0]), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d'); x.drawImage(b, 0, 0); return x.getImageData(2, 2, 1, 1).data[3]; })()"); ok('the plain background was removed', corner == 0, corner)
     ok('new art shows at once', ev("remasters.engine.list?.objects.some(o => o.F.rank === 0 && o.F.obj.id === remasters.studio.sel.o.id)")); pg.screenshot(path=T + '/4-painted.png')
-    pg.click('.steps >> text=Backgrounds'); pg.wait_for_timeout(500); ok('levels show as one picture', ev("document.querySelectorAll('.scene canvas, .scene img').length") > 0); pg.screenshot(path=T + '/5-backgrounds.png')
-    pg.click('.steps >> text=Loose tiles'); pg.wait_for_timeout(500); pg.screenshot(path=T + '/6-tiles.png')
+    pg.click('.parts >> text=Backgrounds'); pg.wait_for_timeout(500); ok('levels show as one picture', ev("document.querySelectorAll('.scene canvas, .scene img').length") > 0); pg.screenshot(path=T + '/5-backgrounds.png')
+    pg.click('.parts >> text=Loose tiles'); pg.wait_for_timeout(500); pg.screenshot(path=T + '/6-tiles.png')
     # music
     w = wave.open(T + '/song.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050); w.writeframes(b''.join(struct.pack('<h', int(9000 * math.sin(i / 8))) for i in range(22050))); w.close()
     pg.click('.steps >> text=Music')

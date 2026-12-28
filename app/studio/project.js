@@ -6,11 +6,12 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from '../../vendor/fflate.js';
 export const MARGIN = 8, SHEET = 4096, KEY = [255, 0, 255];
 
 export function newProject(rom) {
-  return { v: 1, rom, scale: 4, meta: { name: '', author: '', version: '1.0.0', licence: 'CC BY 4.0', style: 'Faithful', credits: '' }, objects: [], scenes: [], tiles: [], music: [], recs: [], seq: 0, seen: 0 };
+  return { v: 1, rom, scale: 4, meta: { name: '', author: '', version: '1.0.0', licence: 'CC BY 4.0', style: 'Faithful', credits: '' }, objects: [], scenes: [], tiles: [], music: [], segs: [], known: null, seq: 0, seen: 0 };
 }
 const keyOf = f => f.pieces.map(p => p.join('.')).sort().join('|');
 const sceneKey = s => { let h = s.w * 7919 + s.h; const ids = s.map.map(v => v < 0 ? -1 : s.tiles[v >> 2] + (v & 3)).join(); for (let i = 0; i < ids.length; i++) h = Math.imul(h ^ ids.charCodeAt(i), 16777619); return h >>> 0; };
 
+const blockKey = b => b.w + 'x' + b.h + b.cells.map(c => c.join('.')).sort().join();
 // Adds what a scan found without touching anything the user has already named, sorted or painted.
 export function mergeScan(p, r) {
   const known = new Map(); for (const o of p.objects) for (const f of o.frames) known.set(f.key, [o, f]);
@@ -23,17 +24,18 @@ export function mergeScan(p, r) {
     if (home) home.frames.push(...fresh); else { p.objects.push({ id: 'object-' + ++p.seq, name: 'Object ' + p.seq, frames: fresh }); add.objects++; }
   }
   const old = new Set(p.scenes.map(s => s.key));
-  p.scenes = p.scenes.filter(s => s.image || !s.px || r.scenes.every(n => !covers(n, s)));
+  p.scenes = p.scenes.filter(s => s.image || !s.px || r.scenes.every(n => n.w * n.h <= s.w * s.h || !covers(n, s)));
   for (const s of r.scenes) { const key = sceneKey(s); if (old.has(key) || p.scenes.some(o => covers(o, s))) continue; p.seq++; p.scenes.push({ ...s, key, id: 'scene-' + p.seq, name: 'Background ' + p.seq, image: null }); add.scenes++; }
   const have = new Set(p.tiles.map(t => t.h)), inScene = new Set(p.scenes.flatMap(s => s.tiles));
   for (const t of r.tiles) if (!have.has(t.h) && (t.moves || !inScene.has(t.h))) { p.tiles.push({ ...t, blob: null }); add.tiles++; }
+  p.blocks ??= []; const haveB = new Set(p.blocks.map(blockKey)); for (const b of r.blocks || []) { const k = blockKey(b); if (haveB.has(k)) continue; haveB.add(k); p.blocks.push({ ...b, id: 'wall-' + (p.wallSeq = (p.wallSeq || 0) + 1) }); }
   p.seen += r.screens; return add;
 }
 // true when background a already contains everything in b
 function covers(a, b) {
   if (a.plane !== b.plane || a.w < b.w || a.h < b.h || !a.map) return false;
-  const id = (s, v) => v < 0 ? null : s.tiles[v >> 2] + (v & 3), B = b.map.map(v => id(b, v)), A = a.map.map(v => id(a, v)); let solid = B.filter(v => v && !v.startsWith('0000000000000000')).length;
-  for (let y = 0; y <= a.h - b.h; y++) for (let x = 0; x <= a.w - b.w; x++) { let miss = 0; for (let r = 0; r < b.h && miss <= solid * 0.05; r++) for (let c = 0; c < b.w; c++) { const v = B[r * b.w + c]; if (v && v !== A[(y + r) * a.w + x + c]) miss++; } if (miss <= solid * 0.05) return true; }
+  const id = (s, v) => v < 0 ? null : s.tiles[v >> 2] + (v & 3), blank = '0000000000000000', B = b.map.map(v => id(b, v)), A = a.map.map(v => id(a, v)), solid = B.filter(v => v && !v.startsWith(blank)).length;
+  for (let y = 0; y <= a.h - b.h; y++) for (let x = 0; x <= a.w - b.w; x++) { let miss = 0, known = 0; for (let r = 0; r < b.h && miss <= solid * 0.012; r++) for (let c = 0; c < b.w; c++) { const v = B[r * b.w + c], u = A[(y + r) * a.w + x + c]; if (!v || !u) continue; if (v !== u) miss++; else if (!v.startsWith(blank)) known++; } if (miss <= solid * 0.012 && known >= solid * 0.9) return true; }
   return false;
 }
 
@@ -64,9 +66,10 @@ export async function objectSheet(o, S, { solid = false, guides = true } = {}) {
   for (const s of L.slots) { const f = o.frames[s.i], b = f.hd[s.p]; cx.imageSmoothingEnabled = !!b; if (b) await drawInto(cx, b, s.x, s.y, s.w, s.h); else if (guides) cx.drawImage(original(f), s.x + MARGIN * S, s.y + MARGIN * S, f.size[0] * S, f.size[1] * S); }
   return c;
 }
-export async function sceneSheet(s, S, { solid = false } = {}) {
+// bare: leave out the spots that change during the game
+export async function sceneSheet(s, S, { solid = false, bare = false } = {}) {
   const k = sceneScale(s, S) * 8, c = canvas(s.w * k, s.h * k), cx = c.getContext('2d'); if (solid) plain(cx, c.width, c.height);
-  cx.imageSmoothingEnabled = false; if (s.image) await drawInto(cx, s.image, 0, 0, c.width, c.height); else cx.drawImage(original(s, s.w * 8, s.h * 8), 0, 0, c.width, c.height); return c;
+  cx.imageSmoothingEnabled = false; if (s.image) await drawInto(cx, s.image, 0, 0, c.width, c.height); else { cx.drawImage(original(s, s.w * 8, s.h * 8), 0, 0, c.width, c.height); if (bare) s.map.forEach((v, i) => { if (v === -2) cx.clearRect((i % s.w) * k, Math.floor(i / s.w) * k, k, k); }); } return c;
 }
 const TC = 16;
 export const tileLayout = (n, S) => ({ step: 10 * S, pad: S, w: TC * 10 * S, h: Math.ceil(n / TC) * 10 * S, at: i => [(i % TC) * 10 * S + S, Math.floor(i / TC) * 10 * S + S] });
@@ -140,10 +143,13 @@ export function coverage(p) {
 }
 export const slug = s => (s || 'remaster').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'remaster';
 
+// The recordings may only show part of the game, so the share the author gives is taken into account.
+export const finished = p => Math.round(coverage(p) * (p.meta.part ?? 100) / 100);
+
 // sheets: gather an object's pictures on one sheet (for saving); otherwise keep them apart (for quick previews)
 export async function buildPack(p, { sheets = false } = {}) {
   const S = p.scale, files = {}, m = p.meta;
-  const json = { format: FORMAT, id: slug([p.rom.title, m.name, m.author].filter(Boolean).join(' ')), name: m.name || 'Untitled remaster', version: m.version || '1.0.0', game: p.rom.title || 'Unknown game', author: m.author || 'Unknown', licence: m.licence || 'Not stated', style: m.style, credits: m.credits, scale: S, coverage: coverage(p), roms: [{ label: p.rom.label || 'Original', sha256: p.rom.sha256 }], objects: [], scenes: [], music: [] };
+  const json = { format: FORMAT, id: slug([p.rom.title, m.name, m.author].filter(Boolean).join(' ')), name: m.name || 'Untitled remaster', version: m.version || '1.0.0', game: p.rom.title || 'Unknown game', author: m.author || 'Unknown', licence: m.licence || 'Not stated', style: m.style, credits: m.credits, scale: S, coverage: finished(p), roms: [{ label: p.rom.label || 'Original', sha256: p.rom.sha256 }], objects: [], scenes: [], music: [] };
   for (const o of p.objects) {
     const frames = []; if (!doneFrames(o)) continue; let L, at;
     if (sheets) { L = layout(o, S); const [b, x] = await packed(await objectSheet(o, S, { guides: false })); at = `img/${o.id}.${x}`; files[at] = b; }
@@ -170,11 +176,15 @@ export async function artKit(p, opt) {
   f['READ ME.txt'] = strToU8(`Sheets to paint for ${p.rom.title}\n\n1. Paint over the pictures. Keep each one in its place and keep the size of the sheet.\n2. Keep the file names, then drop the painted files on the Studio.\n3. You can do a few at a time. Pictures you leave alone stay as they are in the game.\n\nWhere an animation has extra frames, the sheet shows the same picture several times in a row.\nPaint the steps in between on the later ones.\n\nThese sheets contain the game's original artwork. Use them to paint, and don't share them.\n`);
   const o = await raw(f), z = {}; for (const n in o) z[n] = [o[n], { level: 0 }]; return zipSync(z);
 }
+// "sprites-03 final.png" belongs to sheet sprites-03
+export const pageOf = (p, name) => { const m = /^(sprites|walls|scenes|letters)-(\d+)/i.exec(name.trim()); return m && p.pages?.find(g => g.name === m[0].toLowerCase()); };
 export async function importFiles(p, files, keyed) {
   const todo = []; for (const f of files) { if (/\.zip$/i.test(f.name)) { const z = unzipSync(new Uint8Array(await f.arrayBuffer())); for (const n in z) if (/\.(png|webp|jpe?g)$/i.test(n)) todo.push([n.split('/').pop(), new Blob([z[n]])]); } else todo.push([f.name, f]); }
   const r = { pictures: 0, sheets: 0, unknown: [], failed: [] };
   for (const [name, blob] of todo) {
+    const pg = pageOf(p, name); if (pg) { try { const { importPage } = await import('./pages.js'); r.pictures += await importPage(p, pg, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
     const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''), o = p.objects.find(o => o.id === id), s = p.scenes.find(s => s.id === id);
+    const pages = !o && !s && id !== 'tiles' && p.pages && await import('./pages.js'), like = pages && await pages.recognise(p, blob); if (like) { try { r.pictures += await pages.importPage(p, like, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
     try { if (o) { const n = await importObject(o, p.scale, blob); r.pictures += n; r.sheets++; } else if (s) { await importScene(s, p.scale, blob, keyed); r.pictures++; r.sheets++; } else if (id === 'tiles') { r.pictures += await importTiles(p, blob); r.sheets++; } else r.unknown.push(name); } catch (e) { r.failed.push(name + ': ' + e.message); }
   }
   return r;

@@ -15,6 +15,7 @@ export class Engine extends EventTarget {
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
+    this.comp.onroom = () => this.refresh();
     this.hdCanvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.emit('trouble', 'The graphics driver restarted. Reload the page to carry on; your last save is safe.'); });
     this.audio = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await this.audio.audioWorklet.addModule(here('./audio-worklet.js'));
@@ -31,7 +32,7 @@ export class Engine extends EventTarget {
   async start(rom, region = 0) {
     await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
   }
-  play() { if (this.running || !this.loaded) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.replay?.resume?.(); this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
+  play() { if (this.running || !this.loaded) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
   async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); this.emit('state'); }
   toggle() { return this.running ? this.stop() : this.play(); }
 
@@ -46,10 +47,11 @@ export class Engine extends EventTarget {
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
     const n = Math.min(4, Math.floor(this.acc + 1e-6)); if (n < 1) return; this.acc -= n; this.pending = this.advance(n).catch(e => { this.emit('trouble', e.message); }).finally(() => { this.pending = null; });
   }
-  async advance(n = 1) {
-    const pads = []; for (let i = 0; i < n; i++) { if (this.replay) { const r = this.replay; if (r.at >= r.pads.length / 2) { this.replay = null; this.emit('replayed'); } else { pads.push([r.pads[r.at * 2], r.pads[r.at * 2 + 1]]); r.at++; continue; } } pads.push(this.input.read()); }
+  // play: button presses from a recording instead of the player's
+  async advance(n = 1, play = null) {
+    const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
-    const { cap, audio, ram } = await this.call('run', { pads, back: this.back, ram: needRam }, this.back ? [this.back] : []);
+    const { cap, audio, ram } = await this.call('run', { pads, back: this.back, ram: needRam, replay: !!play }, this.back ? [this.back] : []);
     if (this.running && !this.silent) this.out.port.postMessage(audio, [audio.buffer]);
     this.show(cap, ram);
   }
@@ -76,7 +78,7 @@ export class Engine extends EventTarget {
   async setPacks(stack, progress) {
     const was = this.running; await this.stop();
     try {
-      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.scale = this.slow ? 2 : Math.max(2, Math.min(4, ...stack.map(s => s.pack.json.scale), stack.length ? 4 : 2));
+      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.scale = this.slow ? 2 : Math.max(2, Math.min(4, ...stack.map(s => s.pack.json.scale), stack.length ? 4 : 2));
       this.music.forEach(m => { m.el.pause(); URL.revokeObjectURL(m.el.src); }); this.music = [];
       for (const { pack, exact } of stack) if (exact) for (const m of pack.json.music || []) { const el = new Audio(URL.createObjectURL(await pack.file(m.file))); el.loop = m.loop !== false; el.volume = Math.min(1, (m.volume ?? 1) * this.volume); this.music.push({ m, el, on: false }); }
     } finally { if (was) this.play(); else await this.refresh(); }
@@ -92,5 +94,8 @@ export class Engine extends EventTarget {
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.music.forEach(t => { t.el.volume = Math.min(1, (t.m.volume ?? 1) * v); }); }
   async saveState() { return this.call('save'); }
   async loadState(state) { await this.pending; await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
+  // Shows a moment of a recording: goes there from power-on and stops. Playing goes on from there.
+  async jump(rec, to) { await this.stop(); await this.pending; const at = Math.max(0, to - 1); await this.call('jump', { rec, to: at }); this.matcher.reset(); this.out.port.postMessage('clear'); for (const f of [at, to]) await this.advance(1, [[rec.pads[f * 2] || 0, rec.pads[f * 2 + 1] || 0]]);
+    for (let f = to + 1; f < to + 120 && Math.max(...this.c.palette(112)) < 90; f++) await this.advance(1, [[rec.pads[f * 2] || 0, rec.pads[f * 2 + 1] || 0]]); /* on through a fade */ }
   async look() { const { cap, ram } = await this.call('look', { back: this.back }, this.back ? [this.back] : []); this.show(cap, ram); }
 }

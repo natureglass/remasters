@@ -12,11 +12,11 @@
      "id": "dragon-s-castle-prototype-candlelight-natureglass",
      "name": "Candlelight",
      "author": "Natureglass",
-     "version": "1.0.0",
+     "version": "1.1.0",
      "licence": "CC BY 4.0",
      "style": "Faithful",
-     "about": "The entrance halls by candlelight, with repainted stone, a smoother Merlina and ghosts that really float.",
-     "coverage": 100,
+     "about": "Fourteen of the castle's 71 rooms by candlelight, with a smoother Merlina and ghosts that really float. Other rooms keep their original walls.",
+     "coverage": 20,
      "recommended": true,
      "roms": [
       {

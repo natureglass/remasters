@@ -4,6 +4,11 @@ import { SLOTS } from '../capture.js';
 
 export const tileKey = (a, b) => a * 0x100000 + (b >>> 12);
 export const keyOfHash = h => tileKey(parseInt(h.slice(0, 8), 16), parseInt(h.slice(8), 16) | 0);
+// Stars and sparks: up to three dots anywhere, or up to five close together. at(i) tells whether pixel i of 64 differs.
+export function fewDots(at) {
+  let n = 0, x0 = 8, x1 = 0, y0 = 8, y1 = 0; for (let i = 0; i < 64; i++) if (at(i)) { if (++n > 5) return false; const x = i & 7, y = i >> 3; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  return n < 4 || (x1 - x0 < 3 && y1 - y0 < 3);
+}
 const wrap = (d, n) => ((d % n) + n + (n >> 1)) % n - (n >> 1);
 
 // One entry per strip of tiles on the screen, top to bottom. A strip has one tile row and one
@@ -46,9 +51,11 @@ export function place(list, map, prev) {
     return best;
   }
   { R0 = prev.R0 + wrap(list[0].r - prev.r0, list.rows); offset = prev.offset; }
-  const out = { R0, r0: list[0].r, offset, rows: new Map(), known: 0, hit: 0, bands: [] };
+  const out = { R0, r0: list[0].r, offset, rows: new Map(), known: 0, hit: 0, outside: 0, bands: [] };
   const count = (b, R, dc) => { let n = 0, k = 0; for (const q of b.row) { const t = map.get(R, q.i + dc); if (t < 0) continue; k++; if (t === map.id(q)) n++; } return [n, k]; };
-  let off = offset;
+  // rows that just came into view line up with the ones already followed, however far the level has scrolled
+  let off = offset; if (prev) for (const b of list) { const was = prev.rows.get(R0 + b.j); if (was) { off = was.dc + wrap(b.nc - was.nc, list.cols) - b.nc; break; } }
+  out.offset = off;
   for (const b of list) {
     const R = R0 + b.j, was = prev?.rows.get(R); let dc = was ? was.dc + wrap(b.nc - was.nc, list.cols) : off + b.nc;
     let [n, k] = count(b, R, dc);
@@ -57,7 +64,7 @@ export function place(list, map, prev) {
       for (const q of b.row) { if (!q.k) continue; const id = map.id(q); if (id < 0) continue; const cs = map.row(R, id); if (!cs || cs.length > 48) continue; for (const C of cs) { const d = C - q.i, m = (v.get(d) || 0) + 1; v.set(d, m); if (m > best) { best = m; at = d; } } }
       if (at !== dc && best > Math.max(n, b.solid * 0.4)) { dc = at; [n, k] = count(b, R, dc); }
     }
-    off = dc - b.nc; out.rows.set(R, { dc, nc: b.nc }); out.known += k; out.hit += n; out.bands.push({ b, R, dc });
+    off = dc - b.nc; out.rows.set(R, { dc, nc: b.nc }); out.known += k; out.hit += n; if (map.outside) for (const q of b.row) if (q.k && map.outside(R, q.i + dc)) out.outside++; out.bands.push({ b, R, dc });
   }
   out.score = out.known ? out.hit / out.known : 0;
   return out;

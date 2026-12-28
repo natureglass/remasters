@@ -99,7 +99,13 @@ static void capture_line(int line)
   cap_line_t *L;
   int i, w, a, wide, snap;
 
-  if (!capture_enabled || line < 0 || line >= CAP_LINES) return;
+  /* lines are sometimes repainted while nothing is captured. The renderer then
+     clears its list of changed tiles, so they have to be hashed here too. */
+  if (!capture_enabled || line < 0 || line >= CAP_LINES)
+  {
+    if (reg[1] & 0x40) for (i = 0; i < bg_list_index; i++) hash_tile(bg_name_list[i]);
+    return;
+  }
   L = &cap.lines[line];
   memset(L, 0, sizeof(*L));
 

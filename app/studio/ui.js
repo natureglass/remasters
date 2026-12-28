@@ -3,25 +3,32 @@ import { h, $, toast, guard, download, pickFile } from '../dom.js';
 import * as P from './project.js';
 import * as db from '../store.js';
 import { Matcher } from '../hd/matcher.js';
+import { planPages } from './pages.js';
+import { makeStarter } from './starter.js';
+import { Exploring } from './explorepanel.js';
+import { Painting } from './paintpanel.js';
+import { CONFIG } from '../config.js';
 import { CHANNELS, openPackZip } from '../hd/pack.js';
 
-const STEPS = [['record', 'Record'], ['objects', 'Objects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles'], ['music', 'Music'], ['pack', 'Finish']];
-const time = n => { const s = Math.round(n / 60); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
+const STEPS = [['explore', 'Explore'], ['sheets', 'Paint'], ['music', 'Music'], ['pack', 'Finish']];
+const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
 
 export class Studio {
   constructor(engine, { root, refresh }) {
-    this.e = engine; this.root = root; this.refresh = refresh; this.step = 'record'; this.p = null; this.solid = false; this.urls = [];
-    engine.addEventListener('frame', () => { if (this.on) this.outline(); if (this.recording && ++this.ticks % 30 === 0) { const t = this.root.querySelector('#rec-time'); if (t) t.textContent = time(this.ticks); } });
+    this.e = engine; this.root = root; this.refresh = refresh; this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
+    engine.addEventListener('frame', () => { if (this.on) this.outline(); });
+    setInterval(() => { if (this.on && this.p) this.collectPlay().catch(e => console.error(e)); }, 4000);
     engine.addEventListener('state', () => { if (this.on) { $('#screen').classList.toggle('picking', !engine.running); this.outline(); } });
     $('#screen').addEventListener('pointerdown', e => { if (this.on && !engine.running && !e.target.closest('#split')) this.pick(e); });
     const s = $('#screen'); s.addEventListener('dragover', e => { if (this.on && this.sel) { e.preventDefault(); s.classList.add('over'); } }); s.addEventListener('dragleave', () => s.classList.remove('over'));
     s.addEventListener('drop', guard(async e => { s.classList.remove('over'); const f = e.dataTransfer.files; if (!this.on || !this.sel || f.length !== 1 || !f[0].type.startsWith('image/') || this.known(f[0].name)) return; e.preventDefault(); await this.putPicture(this.sel.f, 0, f[0]); }));
   }
   async open(rom) {
-    await this.flush(); this.p = await db.get('projects', rom.sha) || P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
-    this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'objects' : 'record'; this.index();
+    await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; this.p = await db.get('projects', rom.sha) || P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
+    this.p.segs ??= []; this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index();
   }
-  active(on) { this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (!on && this.recording) this.stopRecording(); }
+  active(on) { this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (!on) this.leader?.stop(); else if (this.p) this.collectPlay().catch(e => console.error(e)); }
+  async go(step) { const f = this.leader; if (part(step) && f?.running && !confirm('Stop exploring and go on with what was found so far?')) return; if (part(step) && f?.news) { await this.gather(); } this.step = step; this.draw(); this.outline(); }
   async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
 
   // call after every change
@@ -38,28 +45,16 @@ export class Studio {
     const r = $('#screen').getBoundingClientRect(), c = this.e.c; if (!c) return; const x = (e.clientX - r.left) / r.width * c.w, y = (e.clientY - r.top) / r.height * c.h;
     const hit = this.found().filter(o => x >= o.x && y >= o.y && x < o.x + o.F.frame.size[0] && y < o.y + o.F.frame.size[1]).sort((a, b) => a.order - b.order)[0];
     if (hit) { const o = this.p.objects.find(o => o.id === hit.F.obj.id); this.sel = { o, f: o.frames[hit.F.index] }; this.step = 'objects'; this.draw(); this.outline(); this.root.querySelector('.frame.now')?.scrollIntoView({ block: 'nearest' }); }
-    else toast(this.p.objects.length ? 'That spot is part of the background, or was not seen in a recording yet.' : 'Make a recording first, then you can click things on the screen.');
+    else if (c.usable && c.sprites().some(s => c.spriteHash(s) && x >= s.x && y >= s.y && x < s.x + s.w * 8 && y < s.y + s.h * 8)) toast('This sprite is not in your project yet. Choose Paint once more to add what came by since.');
+    else toast('This spot is drawn as part of the background, not as a sprite. Look for it under Backgrounds or Loose tiles.');
   }
   outline() {
     const k = $('#pick'), cx = k.getContext('2d'); cx.clearRect(0, 0, k.width, k.height); if (this.e.running || !this.sel || this.step !== 'objects') return;
     for (const o of this.found()) if (o.F.obj.id === this.sel.o.id) { const [w, hh] = o.F.frame.size; cx.fillStyle = '#ffb629'; cx.fillRect(o.x - 2, o.y - 2, w + 4, 1); cx.fillRect(o.x - 2, o.y + hh + 1, w + 4, 1); cx.fillRect(o.x - 2, o.y - 2, 1, hh + 4); cx.fillRect(o.x + w + 1, o.y - 2, 1, hh + 4); }
   }
 
-  /* recording ---------------------------------------------------------------- */
-  async startRecording() { await this.e.call('recStart'); this.recording = true; this.ticks = 0; this.e.play(); $('#screen').focus(); this.draw(); }
-  async stopRecording() { if (!this.recording) return; this.recording = false; await this.e.stop(); const r = await this.e.call('recStop'); if (!r || r.pads.length < 60) { this.draw(); return toast('That recording was too short. Play for at least a few seconds.', true); } r.name = 'Recording ' + (this.p.recs.length + 1); this.p.recs.push(r); await this.scan(r); }
-  async scan(r) {
-    this.scanning = 0; this.draw();
-    try {
-      const res = await this.e.call('scan', { rec: r }, [], v => { this.scanning = v; const m = this.root.querySelector('#scan-bar'); if (m) m.style.width = v * 100 + '%'; }), a = P.mergeScan(this.p, res);
-      r.done = true; this.scanning = null; if (a.objects + a.frames + a.scenes + a.tiles) { toast(`Found ${a.frames} new frames in ${a.objects} new objects, ${a.scenes} backgrounds and ${a.tiles} loose tiles.`); this.step = 'objects'; } else toast('Nothing new in this recording. Try a part of the game you haven\'t recorded.');
-      this.changed(true);
-    } finally { this.scanning = null; this.draw(); }
-  }
-  async watch(r) { await this.e.stop(); await this.e.loadState(r.state); this.e.replay = { pads: r.pads, at: 0 }; this.e.play(); }
-
   /* files ----------------------------------------------------------------------- */
-  known(name) { const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''); return id === 'tiles' || this.p.objects.some(o => o.id === id) || this.p.scenes.some(s => s.id === id); }
+  known(name) { if (P.pageOf(this.p, name)) return true; const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''); return id === 'tiles' || this.p.objects.some(o => o.id === id) || this.p.scenes.some(s => s.id === id); }
   async take(files) {
     if (files.length === 1 && /\.zip$/i.test(files[0].name)) {
       const b = new Uint8Array(await files[0].arrayBuffer()); const pr = (() => { try { return P.openProject(b); } catch { return null; } })(); if (pr) { await this.useProject(pr); return true; }
@@ -68,10 +63,10 @@ export class Studio {
     const audio = files.filter(f => /\.(mp3|ogg|m4a|wav)$/i.test(f.name)); if (audio.length) { audio.forEach(f => this.addMusic(f)); this.step = 'music'; this.changed(true); if (audio.length === files.length) return true; }
     const r = await P.importFiles(this.p, files.filter(f => !audio.includes(f)), true);
     if (r.pictures) toast(`Added ${r.pictures} painted pictures.`); else if (r.sheets) toast('These sheets look the same as the original art, so nothing was changed.');
-    r.failed.forEach(m => toast(m, true)); if (r.unknown.length) toast(`${r.unknown[0]} doesn't match a sheet in this project. Keep the file name the Studio gave it, or drop the picture on a single frame.`, true);
+    r.failed.forEach(m => toast(m, true)); if (r.unknown.length) toast(`${r.unknown[0]} doesn't look like any of the sheets. Use Open painted on the sheet it belongs to, or drop the picture on a single frame.`, true);
     this.changed(true); return true;
   }
-  async useProject(p) { if (p.rom.sha256 !== this.p.rom.sha256) throw new Error(`This project is for ${p.rom.title}. Open that game first.`); this.p = p; this.sel = null; this.step = 'objects'; this.changed(true); toast('Project opened.'); }
+  async useProject(p) { if (p.rom.sha256 !== this.p.rom.sha256) throw new Error(`This project is for ${p.rom.title}. Open that game first.`); this.leave(); this.p = p; p.segs ??= []; this.sel = null; this.step = 'sheets'; this.changed(true); toast('Project opened.'); }
   async putPicture(f, i, file) { await P.importFrame(f, i, this.p.scale, file); this.changed(true); }
 
   /* drawing ----------------------------------------------------------------------- */
@@ -80,24 +75,18 @@ export class Studio {
   draw() {
     if (!this.on || !this.p) return; const r = this.root, parts = () => [...r.querySelectorAll('button, input, select, textarea')], a = document.activeElement, was = r.contains(a) ? parts().indexOf(a) : -1, typed = was >= 0 && 'value' in a && a.type !== 'file' ? a.value : null, step = this.drawn; this.drawn = this.step;
     r.replaceChildren(
-      h('div', { class: 'steps' }, STEPS.map(([k, n]) => h('button', { 'aria-pressed': String(this.step === k), onclick: () => { this.step = k; this.draw(); this.outline(); } }, n))), h('div', { class: 'panel' }, this[this.step + 'Panel']()));
+      h('div', { class: 'steps' }, STEPS.map(([k, n]) => h('button', { 'aria-pressed': String(this.step === k || (k === 'sheets' && part(this.step))), disabled: !!this.busy, onclick: guard(() => this.go(k)) }, n))),
+      !this.busy && part(this.step) && this.p.objects.length ? h('div', { class: 'parts' }, PARTS.map(([k, n]) => h('button', { class: 'link', 'aria-pressed': String(this.step === k), onclick: guard(() => this.go(k)) }, n))) : '',
+      h('div', { class: 'panel' }, this.busy ? this.explorePanel() : this[this.step + 'Panel']()));
     // keep the keyboard where it was, with anything typed since
     const b = was >= 0 && step === this.step ? parts()[was] : null; if (b && b.tagName === a.tagName && b.type === a.type) { if (typed !== null && a.tagName !== 'BUTTON' && b.type !== 'checkbox' && b.tagName !== 'SELECT') b.value = typed; b.focus({ preventScroll: true }); }
-  }
-  recordPanel() {
-    const p = this.p; if (this.scanning != null) return [h('h2', {}, 'Looking through your recording'), h('div', { class: 'meter' }, h('i', { id: 'scan-bar', style: `width:${this.scanning * 100}%` })), h('p', { class: 'fine' }, 'Finding sprites, animations and backgrounds.')];
-    if (this.recording) return [h('h2', {}, h('span', { class: 'rec' }), 'Recording'), h('p', {}, h('span', { id: 'rec-time' }, time(this.ticks))), h('p', {}, 'Play as you normally would. Everything that appears on the screen can be remastered afterwards.'), h('button', { class: 'main', onclick: guard(() => this.stopRecording()) }, 'Stop recording')];
-    return [h('h2', {}, 'Record yourself playing'), h('p', {}, 'The Studio watches the recording and collects every character, animation and background it sees. Record as often as you like; new things are added to the project.'),
-      h('button', { class: 'main', onclick: guard(() => this.startRecording()) }, 'Start recording'),
-      p.recs.length ? h('table', {}, h('tbody', {}, p.recs.map(q => h('tr', {}, h('td', {}, q.name), h('td', {}, time(q.pads.length / 2)), h('td', {}, h('button', { class: 'link', onclick: guard(() => this.watch(q)) }, 'Replay in HD')), h('td', {}, h('button', { class: 'link danger', onclick: () => { p.recs = p.recs.filter(x => x !== q); this.changed(); } }, 'Delete')))))) : null,
-      p.recs.length ? h('p', { class: 'fine' }, 'Replaying repeats your exact moves, so you can judge new art on the same scene every time. Things you found stay in the project when you delete a recording.') : null];
   }
   sheetTools(name, make, take) {
     return h('div', { class: 'row' }, h('button', { onclick: guard(async () => download(name, await P.toBlob(await make({ solid: this.solid })))) }, 'Save sheet to paint'), h('button', { onclick: guard(async () => { const [f] = await pickFile('image/*'); if (f) { await take(f); this.changed(true); } }) }, 'Open painted sheet'));
   }
   solidBox() { return h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', checked: this.solid, onchange: e => { this.solid = e.target.checked; } }), ' Plain magenta background, for painting apps that lose transparency')); }
   objectsPanel() {
-    const p = this.p; if (!p.objects.length) return [h('h2', {}, 'Objects'), h('p', {}, 'Characters, enemies, items and score digits show up here after your first recording.'), h('button', { class: 'main', onclick: () => { this.step = 'record'; this.draw(); } }, 'Go to Record')];
+    const p = this.p; if (!p.objects.length) return [h('h2', {}, 'Objects'), h('p', {}, 'Characters, enemies, items and score digits show up here once the game was explored.'), h('button', { class: 'main', onclick: () => { this.step = 'explore'; this.draw(); } }, 'Go to Explore')];
     const sel = this.sel?.o; const out = [h('h2', {}, sel ? sel.name : 'Objects')];
     if (sel) out.push(...this.objectEditor(sel), h('h3', {}, 'All objects'));
     else out.push(h('p', {}, 'Pause the game and click something on the screen, or choose it here.'), h('div', { class: 'row' }, h('button', { onclick: guard(() => this.saveKit()) }, 'Save all sheets to paint'), h('button', { onclick: guard(async () => { const f = await pickFile('image/*,.zip', true); if (f.length) await this.take(f); }) }, 'Open painted sheets')), this.solidBox());
@@ -108,6 +97,7 @@ export class Studio {
   objectEditor(o) {
     const p = this.p, S = p.scale;
     return [h('label', { class: 'field' }, h('span', {}, 'Name'), h('input', { type: 'text', value: o.name, onchange: e => { o.name = e.target.value.trim() || o.name; this.changed(); } })),
+      this.sel && this.where(this.sel.f) ? h('button', { onclick: guard(() => this.show(this.sel.f)) }, 'Show it in the game') : null,
       this.sheetTools(o.id + '.png', opt => P.objectSheet(o, S, opt), f => P.importObject(o, S, f).then(n => toast(n ? `Added ${n} painted pictures.` : 'This sheet looks the same as before, so nothing was changed.'))), this.solidBox(),
       h('p', { class: 'fine' }, 'You can also drop a picture on a single slot below, or on the paused game to replace what is outlined.'),
       h('div', {}, o.frames.map((f, i) => this.frameRow(o, f, i))),
@@ -120,13 +110,13 @@ export class Studio {
       el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('over'); }); el.addEventListener('dragleave', () => el.classList.remove('over')); el.addEventListener('drop', guard(async e => { e.preventDefault(); e.stopPropagation(); $('#drop').hidden = true; const x = e.dataTransfer.files[0]; if (x) await this.putPicture(f, k, x); })); return el;
     };
     return h('div', { class: 'frame' + (now ? ' now' : '') }, h('h3', {}, `Frame ${i + 1}`),
-      h('div', { class: 'slots' }, h('div', { class: 'slot checks', title: 'Original' }, f.px ? P.original(f) : 'Record to see it'), Array.from({ length: f.count }, (_, k) => slot(k))),
+      h('div', { class: 'slots' }, h('div', { class: 'slot checks', title: 'Original' }, f.px ? P.original(f) : 'Not seen yet'), Array.from({ length: f.count }, (_, k) => slot(k))),
       h('div', { class: 'row' }, h('label', {}, 'Pictures', h('input', { type: 'number', min: 1, max: 16, value: f.count, onchange: e => { f.count = Math.max(1, Math.min(16, +e.target.value || 1)); f.hd = Array.from({ length: f.count }, (_, k) => f.hd[k] || null); this.changed(true); } })),
         h('label', {}, 'over', h('input', { type: 'number', min: 1, max: 600, value: f.ticks || 1, onchange: e => { f.ticks = Math.max(1, Math.min(600, +e.target.value || 1)); this.changed(true); } }), 'game frames'), h('label', {}, h('input', { type: 'checkbox', checked: f.loop, onchange: e => { f.loop = e.target.checked; this.changed(true); } }), 'Repeat')),
       h('div', { class: 'row' }, o.frames.length > 1 ? h('button', { class: 'link', onclick: () => { o.frames = o.frames.filter(x => x !== f); const n = { id: 'object-' + ++this.p.seq, name: 'Object ' + this.p.seq, frames: [f] }; this.p.objects.push(n); this.sel = { o: n, f }; this.changed(true); } }, 'Move to its own object') : null, f.hd.some(Boolean) ? h('button', { class: 'link danger', onclick: () => { f.hd = f.hd.map(() => null); this.changed(true); } }, 'Remove art') : null));
   }
   scenesPanel() {
-    const p = this.p, S = p.scale; if (!p.scenes.length) return [h('h2', {}, 'Backgrounds'), h('p', {}, 'Levels are stitched together as you play through them. Record a level to see it here as one picture.')];
+    const p = this.p, S = p.scale; if (!p.scenes.length) return [h('h2', {}, 'Backgrounds'), h('p', {}, 'Levels are stitched together from everything that was seen of them. Explore the game first.')];
     return [h('h2', {}, 'Backgrounds'), h('p', {}, 'Each one is a whole area. Paint it as one picture, and it scrolls with the game. Parts that change in the game, such as torches or blocks you can break, are drawn on top from Loose tiles, so leave them out when you paint the background.'), this.solidBox(),
       p.scenes.map(s => { let v; if (s.image) v = h('img', { src: this.url(s.image), alt: '' }); else if (s.px) v = P.original(s, s.w * 8, s.h * 8); else v = ''; const k = P.sceneScale(s, S) * 8;
         return h('div', { class: 'frame' }, h('div', { class: 'row' }, h('input', { type: 'text', 'aria-label': 'Name', value: s.name, onchange: e => { s.name = e.target.value.trim() || s.name; this.changed(); } })), h('div', { class: 'scene checks', tabindex: 0 }, v), h('p', { class: 'fine' }, `${s.w * k} x ${s.h * k} pixels${s.image ? ', painted' : ''}. ${s.plane === 'B' ? 'Far layer.' : s.plane === 'A' ? 'Near layer.' : 'Fixed panel.'}`),
@@ -134,7 +124,7 @@ export class Studio {
       })];
   }
   tilesPanel() {
-    const p = this.p, n = p.tiles.filter(t => t.blob).length; if (!p.tiles.length) return [h('h2', {}, 'Loose tiles'), h('p', {}, 'Text, score panels and animated bits of background appear here after a recording.')];
+    const p = this.p, n = p.tiles.filter(t => t.blob).length; if (!p.tiles.length) return [h('h2', {}, 'Loose tiles'), h('p', {}, 'Text, score panels and animated bits of background appear here once the game was explored.')];
     const v = h('div', { class: 'scene checks', tabindex: 0 }); P.tileSheet(p.tiles, 2).then(c => { c.style.height = 'auto'; c.style.width = '100%'; v.append(c); });
     return [h('h2', {}, 'Loose tiles'), h('p', {}, `Small 8 by 8 pieces that aren't part of a background: text, panels and animated spots. ${n} of ${p.tiles.length} painted.`), v, this.sheetTools('tiles.png', opt => P.tileSheet(p.tiles, p.scale, opt), f => P.importTiles(p, f)), this.solidBox()];
   }
@@ -154,14 +144,18 @@ export class Studio {
       F.left && F.left.length <= 24 ? h('table', {}, h('tbody', {}, F.left.map(i => h('tr', {}, h('td', {}, i.toString(16).toUpperCase().padStart(4, '0')), h('td', {}, 'now ' + F.last[i]), h('td', {}, p.music.length ? h('button', { class: 'link', onclick: () => { p.music.at(-1).when = { ram: i.toString(16).toUpperCase().padStart(4, '0'), size: 1, op: '==', value: F.last[i] }; this.changed(true); } }, `Use for ${p.music.at(-1).name}`) : ''))))) : null];
   }
   packPanel() {
-    const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));
-    return [h('h2', {}, 'Finish'), h('div', { class: 'meter' }, h('i', { style: `width:${n}%` })), h('p', {}, `${n}% of what you recorded has new art. You can share it at any point; the rest stays original.`),
+    if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));
+    return [h('h2', {}, 'Finish'), h('div', { class: 'meter' }, h('i', { style: `width:${n}%` })), h('p', {}, `${n}% of what was found has new art. You can share it at any point; the rest stays original.`),
+      h('label', { class: 'field' }, h('span', {}, 'How much of the game was found, in %?'), h('input', { type: 'number', min: 1, max: 100, value: m.part ?? 100, onchange: e => { m.part = Math.max(1, Math.min(100, Math.round(+e.target.value) || 100)); this.changed(); } }), h('span', { class: 'fine' }, `A rough guess is fine. Players will see this remaster as ${P.finished(p)}% finished.`)),
       text('name', 'Name of your remaster', { placeholder: 'e.g. Candlelight edition' }), h('div', { class: 'pair' }, text('author', 'Your name'), text('version', 'Version')),
       h('div', { class: 'pair' }, h('label', { class: 'field' }, h('span', {}, 'Style'), h('select', { onchange: e => { m.style = e.target.value; this.changed(); } }, ['Faithful', 'Hand-painted', 'Modern', 'Cartoon', 'Music only', 'Other'].map(s => h('option', { selected: m.style === s }, s)))), text('licence', 'Licence of your art')),
       text('credits', 'Credits', { area: true, placeholder: 'Who made what, and which tools you used' }),
       h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(async () => { if (!m.name || !m.author) throw new Error('Give your remaster a name and add your own name first.'); const r = await P.savePack(p); download(r.name, r.bytes); toast('Saved. Anyone with the same game can open this file.'); }) }, 'Save remaster')),
+      p.segs.length ? [h('h3', {}, 'Help others with this game'), h('p', { class: 'fine' }, 'Save what you found as a starter: a list of what is in the game, as text and without any graphics. The next person can begin painting at once. On GitHub it is combined with what others found.'),
+        h('div', { class: 'row' }, h('button', { onclick: guard(async () => { if (!m.author) throw new Error('Add your name first. It becomes the name of the file.'); if (!p.pages) planPages(p); download(P.slug(m.author) + '.json', JSON.stringify(makeStarter(p, { game: p.rom.title, author: m.author }))); toast('Saved.'); }) }, 'Save starter'), h('a', { href: `${CONFIG.packsUrl}/upload/main/starters/${P.slug(p.rom.title)}`, target: '_blank', rel: 'noopener' }, 'Add it on GitHub'))] : null,
       h('h3', {}, 'Keep your work safe'), h('p', { class: 'fine' }, 'The project saves itself in this browser. Clearing your browser data removes it, so keep a project file too. It contains original artwork and a saved game, so don\'t share it.'),
-      h('div', { class: 'row' }, h('button', { onclick: guard(async () => download(P.slug(p.rom.title) + '-project.zip', await P.saveProject(p))) }, 'Save project file'), h('button', { onclick: guard(async () => { const [f] = await pickFile('.zip'); if (!f) return; const b = new Uint8Array(await f.arrayBuffer()), q = P.openProject(b); if (q) return this.useProject(q); const pack = await openPackZip(b); if ((p.objects.some(P.doneFrames) || p.scenes.some(s => s.image)) && !confirm('Replace the current project with this remaster?')) return; this.p = await P.fromPack(p.rom, pack); this.sel = null; this.step = 'objects'; this.changed(true); }) }, 'Open project or remaster')),
-      h('button', { class: 'link danger', onclick: () => { if (!confirm('Start again? This deletes everything in this project from this browser.')) return; this.p = P.newProject(p.rom); this.sel = null; this.step = 'record'; this.changed(true); } }, 'Start again')];
+      h('div', { class: 'row' }, h('button', { onclick: guard(async () => download(P.slug(p.rom.title) + '-project.zip', await P.saveProject(p))) }, 'Save project file'), h('button', { onclick: guard(async () => { const [f] = await pickFile('.zip'); if (!f) return; const b = new Uint8Array(await f.arrayBuffer()), q = P.openProject(b); if (q) return this.useProject(q); const pack = await openPackZip(b); if ((p.objects.some(P.doneFrames) || p.scenes.some(s => s.image)) && !confirm('Replace the current project with this remaster?')) return; this.leave(); this.p = await P.fromPack(p.rom, pack); this.sel = null; this.step = 'objects'; this.changed(true); }) }, 'Open project or remaster')),
+      h('button', { class: 'link danger', onclick: () => { if (!confirm('Start again? This deletes everything in this project from this browser.')) return; this.p = P.newProject(p.rom); this.leave(); this.sel = null; this.step = 'explore'; this.changed(true); } }, 'Start again')];
   }
 }
+Object.assign(Studio.prototype, Exploring, Painting);

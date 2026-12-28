@@ -3060,6 +3060,8 @@ static void vdp_dma_68k_ext(unsigned int length)
   /* 68k bus source address */
   uint32 source = (reg[23] << 17) | (dma_src << 1);
 
+  ROM_LOG(source, length, 4); /* Remasters */
+
   do
   {
     /* Read data word from 68k bus */

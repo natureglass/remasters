@@ -6,11 +6,30 @@
 
 t_config config;
 unsigned int remasters_mute = 0;
+int remasters_silent = 0;
 
 static uint8 *rom_buf; static int rom_len;
 static uint16 pads[2];
 static int16 audio[4096 * 2];
 static uint8 state_buf[STATE_SIZE];
+
+/* one byte for every word of the cartridge: 1 program, 2 read as data, 4 copied by the video chip, 8 read by the sound processor */
+static uint8 log_rom[0x200000];
+/* one byte for every byte of work memory: 1 read before it was written, 2 written */
+static uint8 log_ram[0x10000];
+unsigned char *rom_log; static int ram_on;
+void (*cpu_hook)(hook_type_t type, int width, unsigned int address, unsigned int value);
+static void hook(hook_type_t type, int width, unsigned int a, unsigned int v)
+{
+  a &= 0xffffff;
+  if (a < 0x400000)
+  {
+    if (type == HOOK_M68K_E) log_rom[a >> 1] |= 1;
+    else if (type == HOOK_M68K_R) { log_rom[a >> 1] |= 2; if (width == 4) log_rom[(a >> 1) + 1] |= 2; }
+  }
+  else if (ram_on && a >= 0xe00000 && (type == HOOK_M68K_R || type == HOOK_M68K_W))
+    while (width--) { uint8 *p = &log_ram[a++ & 0xffff]; if (type == HOOK_M68K_W) *p |= 2; else if (!(*p & 2)) *p |= 1; }
+}
 
 unsigned long crc32(unsigned long crc, const unsigned char *p, unsigned int n)
 {
@@ -83,11 +102,33 @@ int EXPORT(rm_frame)(int p1, int p2, int skip)
   pads[0] = p1; pads[1] = p2;
   cap.h.frame++; /* counts skipped frames too, animations depend on it */
   system_frame_gen(skip);
-  return audio_update(audio);
+  return remasters_silent ? (sound_update(mcycles_vdp), 0) : audio_update(audio);
 }
 int16 *EXPORT(rm_audio)(void) { return audio; }
 void EXPORT(rm_mute)(unsigned int mask) { remasters_mute = mask; }
+void EXPORT(rm_silent)(int on) { remasters_silent = on; }
 void EXPORT(rm_capture)(int on) { capture_enabled = on; }
+
+extern unsigned char __heap_base;
+/* 0 off, 1 cartridge, 2 cartridge and work memory (starts the memory log anew) */
+void EXPORT(rm_log)(int mode) { rom_log = mode ? log_rom : 0; cpu_hook = mode ? hook : 0; ram_on = mode == 2; if (ram_on) memset(log_ram, 0, sizeof(log_ram)); }
+/* where things are: 0 cartridge log, 1 memory log, then the areas that are not part of the machine's state */
+int EXPORT(rm_mem)(int what)
+{
+  switch (what)
+  {
+    case 0: return (int)log_rom;
+    case 1: return (int)log_ram;
+    case 2: return (int)cart.rom;    case 3: return sizeof(cart.rom);
+    case 4: return (int)&cap;        case 5: return sizeof(cap);
+    case 6: return (int)state_buf;   case 7: return sizeof(state_buf);
+    case 8: return (int)audio;       case 9: return sizeof(audio);
+    case 10: return (int)log_rom;    case 11: return sizeof(log_rom);
+    case 12: return (int)log_ram;    case 13: return sizeof(log_ram);
+    case 14: return (int)&__heap_base; /* everything the emulator owns, apart from what it asks for later, lies below */
+  }
+  return 0;
+}
 
 uint8 *EXPORT(rm_state_buffer)(void) { return state_buf; }
 int EXPORT(rm_state_save)(void) { return state_save(state_buf); }

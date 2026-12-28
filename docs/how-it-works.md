@@ -10,7 +10,9 @@ ROM -> emulator (worker) -> capture of every line -> matcher -> Three.js
 3. `app/hd/matcher.js` recognises objects, areas and tiles in the capture and tells the compositor which HD art to use instead.
 4. The classic view is the emulator's own picture. Both views come from the same running game, so switching can't change anything.
 
-The Studio (`app/studio/`) replays a recording, works out which sprites belong together (they appear and move together), which frames follow each other, and stitches the backgrounds. `scan.js` does the analysis, `project.js` the sheets and packs, `ui.js` the panels.
+The Studio (`app/studio/`) goes through everything that was played or explored (see [starters.md](starters.md)), works out which sprites belong together (they appear and move together), which frames follow each other, and stitches the backgrounds. `scan.js` does the analysis, `project.js` the sheets and packs, `ui.js` the panels.
+
+`core.js` can save a moment exactly (`snap` and `restore`). An ordinary save state can't: the game goes on almost the same, but not quite. Without sound (`silent`) it runs half as fast again, and the game can't tell. `npm test` proves both.
 
 ## Known limits
 

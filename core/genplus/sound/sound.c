@@ -80,6 +80,8 @@ static int opll_cycles;
 static int opll_status;
 #endif
 
+extern int remasters_silent;
+
 /* Run FM chip until required M-cycles */
 INLINE void fm_update(int cycles)
 {
@@ -378,6 +380,18 @@ int sound_update(unsigned int cycles)
 {
   /* Run PSG chip until end of frame */
   psg_end_frame(cycles);
+
+  /* REMASTERS: nobody listens */
+  if (remasters_silent && YM_Update)
+  {
+    fm_update(cycles);
+    fm_ptr = fm_buffer;
+    fm_last[0] = fm_last[1] = 0;
+    fm_cycles_count = fm_cycles_start = fm_cycles_count - cycles;
+    fm_cycles_busy = (fm_cycles_busy > cycles) ? fm_cycles_busy - cycles : 0;
+    blip_clear(snd.blips[0]);
+    return 0;
+  }
 
   /* FM chip is enabled ? */
   if (YM_Update)

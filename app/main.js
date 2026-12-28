@@ -1,17 +1,33 @@
 import { Engine } from './engine.js';
 import { CONFIG } from './config.js';
-import { loadIndex, forRom, forTitle } from './library.js';
+import { loadIndex, forRom, forTitle, catalogue, version } from './library.js';
 import { normaliseRom, romInfo, openRomFile, openPackZip, openPackUrl, sha256 } from './hd/pack.js';
 import { Studio } from './studio/ui.js';
 import * as db from './store.js';
 import { h, $, toast, guard, pickFile } from './dom.js';
 
-const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: [], reached: [] } };
+const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: [], starters: [], reached: [] } };
 const engine = new Engine($('#classic'), $('#hd'));
 let booted; const boot = () => booted ??= engine.init();
 const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true }), draw: drawSide });
-const library = loadIndex().then(i => { S.index = i; return i; });
+studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
+const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') studio.draw(); return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
+
+/* the games there is something for ------------------------------------------- */
+const DEMO = 'c44c1d349ac7835b9a410ef3f58e9800897726c72be646208cf62dc9c8e0b975'; // a free game that comes with the site
+function listGames() {
+  const all = catalogue(S.index), search = $('#games-search'), box = search.querySelector('input'); search.hidden = all.length < 9;
+  const draw = () => { const q = box.value.trim().toLowerCase(), l = all.filter(g => g.title.toLowerCase().includes(q)); $('#games-list').replaceChildren(...(l.length ? l.map(card) : [h('li', { class: 'fine' }, all.length ? 'Nobody has made a remaster of that game yet.' : 'The list can\'t be reached right now.')])); };
+  const card = g => {
+    const p = g.packs[0], v = [...new Set(g.roms.map(r => version(r.label)))], demo = g.roms.some(r => r.sha256 === DEMO);
+    return h('li', { class: p ? 'hd' : '' }, h('h3', {}, g.title), h('p', { class: 'state' }, p ? (g.packs.length > 1 ? `${g.packs.length} remasters` : `${p.name} by ${p.author}, ${p.coverage || 0}% finished`) : 'Ready to paint: be the first to remaster it'), h('p', {}, p?.about || g.starters[0]?.about || ''),
+      h('p', { class: 'need' }, h('strong', {}, 'You need: '), demo ? 'nothing. This free game comes with the site.' : v.join(', or ')),
+      h('div', { class: 'row' }, demo ? h('button', { class: 'main', onclick: () => $('#demo').click() }, 'Play it here') : h('button', { class: p ? 'main' : '', onclick: guard(async () => { S.want = g; try { await openFiles(await pickFile('.bin,.md,.gen,.smd,.zip')); } finally { S.want = null; } }) }, 'Open my copy'),
+        demo ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : h('a', { href: 'https://www.google.com/search?q=' + encodeURIComponent(`${g.title} Mega Drive cartridge ${/^(Europe|USA|Japan)/.exec(v[0])?.[0] || ''}`.trim()), target: '_blank', rel: 'noopener' }, 'Find the cartridge')));
+  };
+  box.oninput = draw; draw();
+}
 
 /* opening ------------------------------------------------------------------ */
 async function openRom(name, bytes) {
@@ -23,7 +39,8 @@ async function openRom(name, bytes) {
   view(S.view === 'studio' ? 'studio' : 'play'); setMode('classic'); await engine.setPacks([]); S.stack = []; await engine.start(rom);
   const mem = S.mem = await db.get('games', S.rom.sha) || {}; if (mem.sram) await engine.call('setSram', { data: mem.sram });
   $('#game-name').textContent = S.rom.title; $('#load').disabled = !await db.get('states', S.rom.sha);
-  await library; S.options = [...forRom(S.index, S.rom.sha)]; S.others = S.options.length ? [] : forTitle(S.index, info);
+  await library; if (S.want && !S.want.roms.some(r => r.sha256 === S.rom.sha)) toast(sameTitle(S.want.title) ? `This is another version of ${S.want.title}. The remaster was made for: ${S.want.roms.map(r => version(r.label)).join(', or ')}. Some art may still fit.` : `This is ${S.rom.title}, not the version of ${S.want.title} that the remaster was made for.`, true);
+  S.options = [...forRom(S.index, S.rom.sha)]; S.others = S.options.length ? [] : forTitle(S.index, info);
   for (const b of mem.own || []) try { S.options.push(own(await openPackZip(b), b)); } catch { /* an old file the format has moved past */ }
   await studio.open(S.rom);
   let pick = (mem.stack || []).map(id => S.options.find(o => o.id === id)).filter(Boolean);
@@ -97,7 +114,7 @@ function drawSide() {
 /* page ----------------------------------------------------------------------- */
 function view(v) {
   if (v === 'studio' && !S.rom) return toast('Open a game first, then you can remaster it.');
-  const was = S.view; S.view = v; document.body.dataset.view = v; $('#welcome').hidden = v !== 'welcome'; $('#bench').hidden = v === 'welcome'; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
+  const was = S.view; S.view = v; document.body.dataset.view = v; $('#welcome').hidden = $('#games').hidden = v !== 'welcome'; $('#bench').hidden = v === 'welcome'; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
   $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio');
   if ((was === 'studio') !== (v === 'studio') && was !== 'welcome') guard(() => usePacks(S.stack, { quiet: true, remember: false }))(); else drawSide();
 }

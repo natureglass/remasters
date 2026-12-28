@@ -1,0 +1,22 @@
+name: Test
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+  core: # proves that the emulator can be rebuilt from the source in this repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install ziglang==0.17.1
+      - run: sh core/build.sh
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with: { name: core, path: app/core.wasm }

@@ -2008,6 +2008,17 @@ void YM2612Update(int *buffer, int length)
   int i;
   int lt,rt;
 
+  /* REMASTERS: nobody listens. The game can only notice the timers, so they are all that has to go on. */
+  {
+    extern int remasters_silent;
+    if (remasters_silent)
+    {
+      for (i=0; i<length; i++) { ym2612.OPN.SL3.key_csm = 0; INTERNAL_TIMER_A(); }
+      INTERNAL_TIMER_B(length);
+      return;
+    }
+  }
+
   /* refresh PG increments and EG rates if required */
   refresh_fc_eg_chan(&ym2612.CH[0]);
   refresh_fc_eg_chan(&ym2612.CH[1]);

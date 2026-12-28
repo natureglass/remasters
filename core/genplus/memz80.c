@@ -151,6 +151,7 @@ unsigned char z80_memory_r(unsigned int address)
       {
         return (*zbank_memory_map[address >> 16].read)(address);
       }
+      ROM_LOG(address, 1, 8); /* Remasters */
       return READ_BYTE(m68k.memory_map[address >> 16].base, address & 0xFFFF);
     }
   }

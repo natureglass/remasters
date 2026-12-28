@@ -9,7 +9,9 @@ Play your own Mega Drive (Genesis) games in the browser and switch between the o
 - **Your ROMs stay with you.** They are read on your device and never uploaded.
 - **Remasters are data only:** pictures, music and a JSON file. No scripts, no original graphics.
 - **Several remasters per game.** Pick one, or stack them so one fills the gaps of another.
-- **A Studio for everyone.** Record yourself playing, get sheets of every character and level, paint them in any app, drop them back. Add in-between pictures for smoother animation, and new music.
+- **A Studio that explores for you.** It plays the game by itself, finds characters, animations and levels, and shows how much of the game that is. Or play yourself: everything that comes by is collected.
+- **Paint the parts that matter first.** Everything comes on square sheets, the most visible ones first, with ready prompts for image generators such as Nano Banana. Drop the results back in any order. Add in-between pictures for smoother animation, and new music.
+- **Build on each other's work.** Share what you found as a starter, without any graphics, and the next person can begin painting at once.
 
 Approved remasters live in [remasters-packs](https://github.com/natureglass/remasters-packs).
 
@@ -31,7 +33,7 @@ sh core/build.sh               # rebuilds app/core.wasm (pip install ziglang==0.
 sh tools/make_demo.sh          # rebuilds the demo remaster
 ```
 
-[How it works](docs/how-it-works.md), [the pack format](docs/pack-format.md) and [putting it online](docs/publish.md).
+[How it works](docs/how-it-works.md), [the pack format](docs/pack-format.md), [exploring, sheets and starters](docs/starters.md) and [putting it online](docs/publish.md).
 
 ## Licence
 

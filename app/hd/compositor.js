@@ -3,7 +3,23 @@ import * as T from '../../vendor/three.js';
 import { LINES, SLOTS } from '../capture.js';
 import { tint } from './matcher.js';
 
-const PAGE = 2048, CRAMS = 8, REFS = 1024;
+const PAGE = 2048, CRAMS = 8, REFS = 1024, EDGE = 2;
+
+// A painted background, cut into parts that fit on atlas pages. `need` pages while it is on the screen.
+class Room {
+  constructor(pack, s, scale) {
+    this.pack = pack; this.s = s; this.scale = scale; this.pages = null; this.used = 0;
+    const cell = this.cell = 8 * scale, n = this.n = Math.floor((PAGE - EDGE * 2) / cell), W = s.w * cell, H = s.h * cell, st = n * cell; this.cols = Math.ceil(s.w / n); this.parts = [];
+    let page = 0, x = 0, y = 0, row = 0;
+    for (let py = 0; py < H; py += st) for (let px = 0; px < W; px += st) {
+      const w = Math.min(st, W - px), h = Math.min(st, H - py), fw = w + EDGE * 2, fh = h + EDGE * 2;
+      if (x + fw > PAGE) { x = 0; y += row; row = 0; } if (y + fh > PAGE) { page++; x = y = row = 0; }
+      this.parts.push({ x: px, y: py, w, h, page, ax: x, ay: y }); x += fw; row = Math.max(row, fh);
+    }
+    this.need = page + 1;
+  }
+  at(C, R) { const q = this.parts[Math.floor(R / this.n) * this.cols + Math.floor(C / this.n)]; return q ? [q.ax + EDGE + (C % this.n) * this.cell, q.ay + EDGE + (R % this.n) * this.cell, this.pages[q.page], this.scale] : null; }
+}
 
 const COMMON = `
 precision highp float; precision highp int; precision highp usampler2D; precision highp sampler2DArray;
@@ -168,54 +184,75 @@ export class Compositor {
   async loadPacks(stack, progress = () => {}) {
     const jobs = []; let done = 0, total = 0;
     const plan = stack.map(({ pack, exact }) => {
-      const want = new Map(), S = pack.json.scale, scenes = new Map((pack.json.scenes || []).map(s => [s.image, s.scale || S]));
+      const want = new Map(), S = pack.json.scale;
       const rect = (f, x, y, w, h) => { if (!want.has(f)) want.set(f, new Map()); want.get(f).set([x, y, w, h].join(), null); };
       for (const o of pack.json.objects || []) for (const f of o.frames) for (const h of f.hd) rect(...h);
       if (pack.json.tiles) for (const t of pack.json.tiles.list) rect(pack.json.tiles.image, t[1], t[2], 8 * S, 8 * S);
-      for (const s of pack.json.scenes || []) if (!want.has(s.image)) want.set(s.image, new Map());
-      total += want.size; return { pack, exact, want, scenes, S };
+      total += want.size; return { pack, exact, want, S };
     });
     const parts = [];
     for (const p of plan) for (const [name, rects] of p.want) {
       const bmp = await createImageBitmap(await p.pack.file(name), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
       p.bmps ??= new Map(); p.bmps.set(name, bmp);
-      for (const k of rects.keys()) { const [x, y, w, h] = k.split(',').map(Number); if (x + w <= bmp.width && y + h <= bmp.height) parts.push({ p, name, k, bmp, x, y, w, h, scene: false }); }
-      if (p.scenes.has(name)) { const sc = p.scenes.get(name), st = 8 * sc * Math.floor((PAGE - 8) / (8 * sc));
-        const grid = { step: st, cols: Math.ceil(bmp.width / st), parts: [] }; rects.set('scene', grid);
-        for (let y = 0; y < bmp.height; y += st) for (let x = 0; x < bmp.width; x += st) { const q = { p, name, bmp, x, y, w: Math.min(st, bmp.width - x), h: Math.min(st, bmp.height - y), scene: true }; grid.parts.push(q); parts.push(q); } }
+      for (const k of rects.keys()) { const [x, y, w, h] = k.split(',').map(Number); if (x + w <= bmp.width && y + h <= bmp.height) parts.push({ p, name, k, bmp, x, y, w, h }); }
       progress(++done / total * 0.7);
     }
     // shelf packing, tallest first
-    const G = 2, sh = { page: 0, x: 0, y: 0, h: 0 };
+    const G = EDGE, sh = { page: 0, x: 0, y: 0, h: 0 };
     for (const q of [...parts].sort((a, b) => b.h - a.h)) {
       const w = q.w + G * 2, h = q.h + G * 2;
       if (sh.x + w > PAGE) { sh.y += sh.h; sh.x = 0; sh.h = 0; }
       if (sh.y + h > PAGE) { sh.page++; sh.x = sh.y = sh.h = 0; }
       q.at = { page: sh.page, x: sh.x + G, y: sh.y + G, w: q.w, h: q.h }; sh.x += w; sh.h = Math.max(sh.h, h);
     }
-    const pages = parts.length ? sh.page + 1 : 1, gl = this.gl;
+    const fixed = parts.length ? sh.page + 1 : 0, gl = this.gl;
+    // backgrounds are large, so they get a few pages of their own and are loaded when a room is entered
+    const rooms = plan.flatMap(p => (p.pack.json.scenes || []).map(s => new Room(p.pack, s, s.scale || p.S))), all = rooms.reduce((n, r) => n + r.need, 0), two = rooms.map(r => r.need).sort((a, b) => b - a).slice(0, 2).reduce((a, b) => a + b, 0);
+    const pages = Math.max(1, fixed + Math.min(all, Math.max(two, 6)));
     if (pages > Compositor.maxPages(gl)) throw new Error('These packs hold more art than this device can load. Turn one of them off.');
-    this.makeAtlas(pages);
+    this.makeAtlas(pages); this.rooms = rooms; this.free = Array.from({ length: pages - fixed }, (_, i) => fixed + i);
     const cv = document.createElement('canvas'); const cx = cv.getContext('2d', { willReadFrequently: true });
     for (let i = 0; i < parts.length; i++) {
       const q = parts[i]; cv.width = q.w + G * 2; cv.height = q.h + G * 2;
-      if (q.scene) cx.drawImage(q.bmp, q.x - G, q.y - G, cv.width, cv.height, 0, 0, cv.width, cv.height); // real neighbours in the border
-      else cx.drawImage(q.bmp, q.x, q.y, q.w, q.h, G, G, q.w, q.h);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.atlasTex);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, q.at.x - G, q.at.y - G, q.at.page, cv.width, cv.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-      if (!q.scene) q.p.want.get(q.name).set(q.k, q.at);
+      cx.drawImage(q.bmp, q.x, q.y, q.w, q.h, G, G, q.w, q.h);
+      this.upload(cv, q.at.x - G, q.at.y - G, q.at.page);
+      q.p.want.get(q.name).set(q.k, q.at);
       if (i % 20 === 19) { progress(0.7 + i / parts.length * 0.3); await new Promise(r => setTimeout(r)); }
     }
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); this.r.resetState();
     for (const p of plan) p.bmps?.forEach(b => b.close());
     progress(1);
     return plan.map(p => ({
       json: p.pack.json, exact: p.exact,
       place: (f, x, y, w, h) => { const a = p.want.get(f)?.get([x, y, w, h].join()); return a ? { ...a, scale: p.S } : null; },
-      scene: f => { const g = p.want.get(f).get('scene'), sc = p.scenes.get(f), s = 8 * sc, n = g.step / s; return (C, R) => { const q = g.parts[Math.floor(R / n) * g.cols + Math.floor(C / n)]; if (!q) return null; const x = (C % n) * s, y = (R % n) * s; return x + s <= q.w && y + s <= q.h ? [q.at.x + x, q.at.y + y, q.at.page, sc] : null; }; },
+      scene: f => rooms.find(r => r.pack === p.pack && r.s.image === f),
     }));
   }
+
+  upload(cv, x, y, page) {
+    const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.atlasTex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, page, cv.width, cv.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); this.r.resetState();
+  }
+
+  // Brings in the art of a room. Until it is there, the room is shown as the original.
+  enter(room, now) {
+    room.used = now; if (room.pages || room.loading || now < (room.retry || 0)) return;
+    const atlas = this.atlasTex; room.loading = (async () => {
+      let bmp; try {
+        bmp = await createImageBitmap(await room.pack.file(room.s.image), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        if (atlas !== this.atlasTex) return;
+        while (this.free.length < room.need) { const old = this.rooms.filter(r => r.pages && r !== room).sort((a, b) => a.used - b.used)[0]; if (!old) throw new Error('This background is too large for this device.'); this.free.push(...old.pages); old.pages = null; }
+        const pages = this.free.splice(0, room.need), cv = document.createElement('canvas'), cx = cv.getContext('2d');
+        for (let i = 0; i < room.parts.length; i++) { // real neighbours in the border, so edges blend
+          const q = room.parts[i]; cv.width = q.w + EDGE * 2; cv.height = q.h + EDGE * 2; cx.drawImage(bmp, q.x - EDGE, q.y - EDGE, cv.width, cv.height, 0, 0, cv.width, cv.height); this.upload(cv, q.ax, q.ay, pages[q.page]);
+          if (i < room.parts.length - 1) { await new Promise(r => setTimeout(r)); if (atlas !== this.atlasTex) return; }
+        }
+        room.pages = pages; this.onroom?.();
+      } catch (e) { room.retry = now + 300; console.warn(room.s.image, e.message); } finally { bmp?.close(); room.loading = null; }
+    })();
+  }
+  async settle() { for (let i = 0; i < 3; i++) await Promise.all((this.rooms || []).map(r => r.loading)); }
 
   /* frame --------------------------------------------------------------- */
   // list: result of Matcher.frame, or null to redraw the original
@@ -252,8 +289,8 @@ export class Compositor {
     const hd = !!list; this.u.uHd.value = hd; this.u.uShow.value = show;
     if (hd) {
       const cells = t.tCells.image.data; cells.fill(0);
-      list.planes.forEach((pl, p) => { if (!pl) return; const l = pl.list, S = pl.S;
-        for (let i = 0; i < l.length; i += 5) { const e = S.cells(l[i + 1], l[i + 2]); if (!e) continue; const o = (p * 4096 + l[i]) * 4; cells[o] = e[0]; cells[o + 1] = e[1]; cells[o + 2] = e[2] | (e[3] << 8) | (l[i + 4] << 15); cells[o + 3] = tintRow(S.refs[l[i + 3]], l[i + 3]) + 1; } });
+      list.planes.forEach((pl, p) => { if (!pl) return; const l = pl.list, S = pl.S, room = S.cells; this.enter(room, c.frame); if (!room.pages) return;
+        for (let i = 0; i < l.length; i += 5) { const e = room.at(l[i + 1], l[i + 2]); if (!e) continue; const o = (p * 4096 + l[i]) * 4; cells[o] = e[0]; cells[o + 1] = e[1]; cells[o + 2] = e[2] | (e[3] << 8) | (l[i + 4] << 15); cells[o + 3] = tintRow(S.refs[l[i + 3]], l[i + 3]) + 1; } });
       up('tCells');
       const tl = t.tTiles.image.data; tl.fill(0);
       for (const [s, tile, e] of list.tiles) for (let pal = 0; pal < 4; pal++) { const o = (s * 8192 + pal * 2048 + tile) * 4; tl[o] = e.a.x; tl[o + 1] = e.a.y; tl[o + 2] = e.a.page | (e.a.scale << 8); tl[o + 3] = tintRow(e.ref, pal) + 1; }

@@ -1,6 +1,6 @@
 // Turns one captured frame plus a stack of packs into a list of things to draw in HD.
 import { whenTrue, hexColor } from './pack.js';
-import { bands, place, tileKey, keyOfHash } from './bands.js';
+import { bands, place, tileKey, keyOfHash, fewDots } from './bands.js';
 
 // A background from a pack, with the lookups needed to find the screen on it.
 class SceneMap {
@@ -10,15 +10,18 @@ class SceneMap {
     s.map.forEach((t, n) => { if (t < 0) return; const R = Math.floor(n / s.w), C = n % s.w; push(this.pos, t, [R, C]); push(this.cols, t * 4096 + R, C); });
   }
   get(R, C) { return R < 0 || C < 0 || R >= this.s.h || C >= this.s.w ? -1 : this.s.map[R * this.s.w + C]; } // -1 unknown, -2 changes during the game
+  outside(R, C) { return R < 0 || C < 0 || R >= this.s.h || C >= this.s.w; }
   id(q) { const t = this.ids.get(q.k); return t === undefined ? -1 : t * 4 + (q.k ? q.fl : 0); }
   at(id) { return this.pos.get(id); }
   row(R, id) { return this.cols.get(id * 4096 + R); }
 }
 const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
 
+const FIND = 0.98, KEEP = 0.95; // share of tiles that must agree to recognise a room, and to stay in it
+
 export class Matcher {
   constructor() { this.packs = []; this.live = []; this.reset(); }
-  reset() { this.live = []; this.where = new Map(); }
+  reset() { this.live = []; this.where = new Map(); this.tried = []; this.wrong = []; }
 
   // packs: [{ json, exact, place(file, x, y, w, h) -> atlas placement }] in order of priority
   setPacks(packs) {
@@ -38,6 +41,7 @@ export class Matcher {
         for (const [h, x, y, c] of t.list) { const k = keyOfHash(h); if (this.tiles.has(k)) continue; const a = p.place(t.image, x, y, sz, sz); if (a) this.tiles.set(k, { a, ref: refs[c] }); }
       }
     });
+    this.dots = new Map(); this.known = new Set([...this.scenes.flatMap(S => [...S.ids.keys()]), ...this.tiles.keys()].filter(Boolean));
     for (const l of this.pieces.values()) l.sort((a, b) => a[0].rank - b[0].rank || b[0].pieces.length - a[0].pieces.length);
   }
   get empty() { return !this.packs.length; }
@@ -104,24 +108,43 @@ export class Matcher {
     this.live = list.map(o => ({ ...o, taken: false }));
   }
 
+  // Some games draw stars or sparks into their background tiles, which makes new tiles all the time. If a tile
+  // is a painted one with a few dots on it, the painted one is meant.
+  undot(c, list) {
+    let left = 24; const v = this.words?.buffer === c.buf ? this.words : (this.words = new Uint32Array(c.buf, c.vram.byteOffset, c.vram.length >> 2));
+    for (const b of list) for (const q of b.row) {
+      if (!q.k || this.known.has(q.k)) continue; let r = this.dots.get(q.k);
+      if (r === undefined) {
+        if (left-- <= 0) continue; const snap = c.lines[b.y * 16 + 1], base = snap * 0x4000, o = base + q.t * 8, few = (a, z) => { let n = 0; for (let i = 0; i < 8; i++) { let x = v[a + i] ^ (z < 0 ? 0 : v[z + i]); while (x) { if (x & 15) n++; if (n > 5) return false; x >>>= 4; } } return n < 4 || fewDots(i => ((v[a + (i >> 3)] ^ (z < 0 ? 0 : v[z + (i >> 3)])) >>> ((((i & 7) >> 1 ^ 1) * 8) + (i & 1 ? 0 : 4))) & 15); };
+        r = -1; if (few(o, -1)) r = 0; else for (let t = 0; t < 0x800; t++) { const h = (snap * 0x800 + t) * 2, k = tileKey(c.hash[h], c.hash[h + 1]); if (k && k !== q.k && this.known.has(k) && few(o, base + t * 8)) { r = k; break; } }
+        if (this.dots.size > 20000) this.dots.clear(); this.dots.set(q.k, r);
+      }
+      if (r >= 0) { q.k = r; q.dot = true; }
+    }
+  }
+
   /* planes -------------------------------------------------------------- */
-planes(c) {
+  planes(c) {
     const out = [null, null, null];
     if (!this.scenes?.length) return out;
     for (let p = 0; p < 3; p++) {
       const plane = 'ABW'[p]; if (!this.scenes.some(S => S.s.plane === plane)) continue;
-      const list = bands(c, p); if (!list.length || list.solid < 12) { this.where.delete(p); continue; }
-      const prev = this.where.get(p); let best = null;
-      if (prev && whenTrue(prev.S.s.when, this.ram, prev.S.pack.exact)) { const f = place(list, prev.S, prev.f); if (f && f.score >= 0.6 && f.known > 20) best = { S: prev.S, f }; }
-      // look again when nothing fits, and now and then when the fit is imperfect: rooms can look alike
-      if (!best || (best.f.score < 0.96 && c.frame % 6 === 0)) for (const S of this.scenes) {
-        if (S.s.plane !== plane || !whenTrue(S.s.when, this.ram, S.pack.exact)) continue;
-        const f = place(list, S, null); if (f && f.hit > list.solid * 0.3 && f.score >= 0.5 && f.hit > (best ? best.f.hit * 1.03 : 0)) best = { S, f };
+      const list = bands(c, p); this.undot(c, list); if (!list.length || list.solid < 12) { this.where.delete(p); this.wrong[p]?.clear(); continue; }
+      // Rooms are often built from the same bricks, so looking alike is not enough: nearly every tile must
+      // be where the painted room has it. Otherwise the whole background stays original, never a mixture.
+      const prev = this.where.get(p); let best = null, at = -1; // at: how much agrees when the screen is leaving this map, which may go on in the next
+      if (prev && whenTrue(prev.S.s.when, this.ram, prev.S.pack.exact)) { let f = place(list, prev.S, prev.f); if (!f || f.score < KEEP || (f.outside > list.solid * 0.02 && (c.frame % 4 === 0 || f.known <= list.solid * 0.6))) { const g = place(list, prev.S, null); if (g && (!f || g.hit > f.hit)) f = g; } /* some games redraw their map with a jump, and many far layers repeat */ if (f && f.score >= KEEP && f.known > list.solid * 0.5) { best = { S: prev.S, f }; at = f.outside > list.solid * 0.02 ? f.hit : -1; } else if (f && f.score > 0.8 && prev.good > 60 && (prev.bad || 0) < 6) best = { S: prev.S, f, bad: (prev.bad || 0) + 1 }; /* caught in the middle of redrawing: it gets a few frames */ else if (f && f.score > 0.6 && f.score < KEEP) (this.wrong[p] ??= new Map()).set(prev.S, c.frame); } // drifted apart: another room that looked the same (a sudden cut scores far lower)
+      if ((!best && (c.frame - (this.tried[p] ?? -9) >= 4 || prev)) || (at >= 0 && c.frame - (this.tried[p] ?? -9) >= 4)) {
+        this.tried[p] = c.frame;
+        for (const S of this.scenes) {
+          if (S === best?.S || S.s.plane !== plane || c.frame - (this.wrong[p]?.get(S) ?? -999) < 600 || !whenTrue(S.s.when, this.ram, S.pack.exact)) continue;
+          const f = place(list, S, null); if (f && f.score >= FIND && f.outside < list.solid * 0.01 && f.known > list.solid * 0.7 && f.hit > (best ? best.f.hit : 0)) best = { S, f }; /* the fullest match wins */
+        }
       }
       if (!best) { this.where.delete(p); continue; }
-      this.where.set(p, best);
+      best.good = prev?.S === best.S ? (best.bad ? prev.good : (prev.good || 0) + 1) : 0; this.where.set(p, best);
       const { S, f } = best, cells = [];
-      for (const { b, R, dc } of f.bands) for (const q of b.row) { const C = q.i + dc, t = S.get(R, C); if (t === -2 && q.k) cells.push(q.cell, C, R, q.pal, 1); else if (t >= 0 && t === S.id(q)) cells.push(q.cell, C, R, q.pal, 0); }
+      for (const { b, R, dc } of f.bands) for (const q of b.row) { const C = q.i + dc, t = S.get(R, C); if (q.dot && !q.k) continue; /* a star in front of nothing: let the game draw it */ if (t === -2 && q.k) cells.push(q.cell, C, R, q.pal, 1); else if (t >= 0 && t === S.id(q)) cells.push(q.cell, C, R, q.pal, 0); }
       out[p] = { S, list: cells };
     }
     return out;
