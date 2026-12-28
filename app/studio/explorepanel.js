@@ -21,7 +21,7 @@ export const Exploring = {
   },
   // goes along with what is played
   async lead() { return this.leader ??= await this.make(this.p, 1); },
-  leave() { this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; },
+  leave() { this.e.unloop(); this.adding = null; this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; },
   work(v) { const m = this.root.querySelector('#work-bar'); if (m) m.style.width = v * 100 + '%'; },
   // Whatever is played counts, from the moment the game started.
   async collectPlay() { if (this.busy || this.run || this.reading || !this.e.loaded) return; this.reading = true; try { const l = await this.e.call('tape', { anew: !this.leader?.followed }); if (l.length) { this.p.like = [...this.p.like || [], ...l.flatMap(q => [...q.pads])].slice(-20000); await (await this.lead()).follow(l); } } finally { this.reading = false; } },
@@ -66,7 +66,7 @@ export const Exploring = {
   },
   // The moment in the game where a frame is on the screen, and going there.
   where(f) { const want = f.pieces.map(q => q[0] + q[1] + q[2]); let best = null; (this.p.segs || []).forEach((s, k) => { if (!s.firsts) return; const at = want.map(q => s.firsts.sprites[q]).filter(v => v !== undefined); if (at.length && (!best || at.length > best.n)) best = { k, n: at.length, at: Math.max(...at) }; }); return best; },
-  async show(f) { const w = this.where(f); if (!w) return; const r = path(this.p.segs, w.k); toast('Going to that moment...'); await this.e.jump(r, r.start + w.at); this.outline(); },
+  async show(f) { const w = this.where(f); if (!w) return; const r = path(this.p.segs, w.k); toast('Going to that moment...'); await this.e.jump(r, r.start + w.at, true); this.outline(); },
 
   explorePanel() {
     if (this.busy) return [h('h2', {}, 'One moment'), h('div', { class: 'meter' }, h('i', { id: 'work-bar', style: 'width:0' })), h('p', { role: 'status' }, this.busy)];

@@ -50,10 +50,36 @@ uniform vec2 uSize;
 flat out uvec4 vA; flat out uvec4 vB; flat out vec4 vC; out vec2 vL; out float vY; flat out vec2 vWH;
 void main() {
   vec2 p = position.xy + 0.5; p.y = 1.0 - p.y;
-  vL = p * aRect.zw; vWH = aRect.zw; vec2 s = aRect.xy + vL; vY = s.y; vA = aA; vB = aB; vC = aC;
+  vL = p * aRect.zw; vWH = aRect.zw; vec2 s = aRect.xy + vL;
+  if (aA.x == 2u) { vec2 d = (p - 0.5) * aRect.zw; float a = aC.y, c = cos(a), n = sin(a); s = aRect.xy + aRect.zw * 0.5 + vec2(d.x * c - d.y * n, d.x * n + d.y * c); } // a particle, which may be turned
+  vY = s.y; vA = aA; vB = aB; vC = aC;
   gl_Position = vec4(s.x / uSize.x * 2.0 - 1.0, 1.0 - s.y / uSize.y * 2.0, 0.0, 1.0);
 }`;
-const SPRITE_FS = COMMON + `
+// Particles: vA = kind order shape seed, vB = hot, middle and cool colour, vC = age turn priority strength
+const FX = `
+float rand(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rand(i), rand(i + vec2(1, 0)), f.x), mix(rand(i + vec2(0, 1)), rand(i + vec2(1, 1)), f.x), f.y); }
+float clouds(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.7) * 0.29 + noise(p * 4.3 + 3.1) * 0.16; }
+vec3 rgb(uint c) { return vec3(float((c >> 16) & 255u), float((c >> 8) & 255u), float(c & 255u)) / 255.0; }
+vec3 ramp(float h, uvec4 B) { vec3 c = mix(rgb(B.z) * 0.55, rgb(B.z), smoothstep(0.0, 0.2, h)); c = mix(c, rgb(B.y), smoothstep(0.15, 0.55, h)); return mix(c, rgb(B.x), smoothstep(0.5, 0.95, h)); }
+vec4 light(vec3 c, float k) { return vec4(c * k, clamp(max(c.r, max(c.g, c.b)) * k * 0.3, 0.0, 1.0)); } // adds to what is behind it
+vec4 particle(uint shape, vec2 u, float t, float k, float seed, uvec4 B) {
+  float r = length(u); vec2 at = u * 1.7 + seed * vec2(0.37, 0.91);
+  if (shape == 0u) { float g = max(0.0, 1.0 - r); return light(mix(rgb(B.y), rgb(B.x), g * g * g), g * g * k); }
+  if (shape == 1u) {
+    float n = clouds(at - vec2(0.0, t * 0.9)), e = r + (n - 0.5) * 0.95 + t * t * 0.85, d = 1.0 - smoothstep(0.45, 0.8, e); if (d <= 0.0) return vec4(0.0);
+    float m = clouds(at * 1.9 + vec2(3.7, t * 1.3)), h = clamp((1.0 - e) * 1.25 * (1.0 - t * 0.7) + (m - 0.5) * 0.9 + 0.08, 0.0, 1.0), a = d * (1.0 - smoothstep(0.7, 1.0, t)) * k; vec3 c = ramp(h, B);
+    return vec4(c * a * (0.8 + 0.4 * h), a * (1.0 - 0.2 * h));
+  }
+  if (shape == 2u) {
+    float n = clouds(at + vec2(0.0, t * 0.7)), d = 1.0 - smoothstep(0.35, 0.95, r + (n - 0.5) * 0.8), a = d * k * smoothstep(0.0, 0.15, t) * (1.0 - t) * (1.0 - t * 0.4);
+    vec3 c = mix(vec3(0.10, 0.10, 0.12), vec3(0.36, 0.34, 0.35), clamp(n * 1.3 - u.y * 0.35, 0.0, 1.0)); c = mix(c, rgb(B.z), 0.35 * (1.0 - t)); return vec4(c * a, a);
+  }
+  if (shape == 3u) { float w = 1.0 - abs(u.y), l = smoothstep(-1.0, 0.75, u.x) * (1.0 - smoothstep(0.75, 1.0, u.x)); return light(mix(rgb(B.y), rgb(B.x), l * w), w * l * 1.5 * (1.0 - t * t) * k); }
+  if (shape == 4u) { float w = 0.05 + 0.16 * (1.0 - t), g = max(0.0, 1.0 - abs(r - 0.82) / w); return light(mix(rgb(B.y), rgb(B.x), 0.5), g * g * k * (0.75 + 0.5 * noise(u * 5.0 + seed))); }
+  float g = max(0.0, 1.0 - r), s = max(0.0, 1.0 - abs(u.x) * 14.0 * (0.3 + r)) + max(0.0, 1.0 - abs(u.y) * 14.0 * (0.3 + r)); return light(rgb(B.x), (g * g * 1.6 + s * g * 0.8) * k);
+}`;
+const SPRITE_FS = COMMON + FX + `
 flat in uvec4 vA; flat in uvec4 vB; flat in vec4 vC; in vec2 vL; in float vY; flat in vec2 vWH;
 layout(location = 0) out vec4 oColor; layout(location = 1) out vec4 oInfo;
 void main() {
@@ -70,6 +96,10 @@ void main() {
     float op = 0.0;
     if ((L.x & 2u) != 0u) { if (i == 62u) op = 0.25; else if (i == 63u) op = 0.5; else if (i == 14u || i == 30u || i == 46u) op = 0.75; }
     oColor = vec4(cram(i, L.z), 1.0); oInfo = vec4(float(vA.y >> 15), op, 0.0, 1.0);
+  } else if (vA.x == 2u) {
+    uint m = lineC(y).z; if (m != 0u && vA.y >= m - 1u) discard;
+    vec4 c = particle(vA.z, vL / vWH * 2.0 - 1.0, vC.x, vC.w, float(vA.w & 1023u), vB); if (max(c.a, max(c.r, c.g)) < 0.006) discard;
+    c.rgb += (rand(vL * 91.7 + float(vA.w)) - 0.5) / 255.0; c.a = max(c.a, 0.012); oColor = clamp(c, 0.0, 1.0); oInfo = vec4(vC.z, 0.0, 0.0, 1.0) * oColor.a;
   } else { // HD picture: vA = kind order page tint, vB = atlas rect, vC = flips, priority
     uint m = lineC(y).z; if (m != 0u && vA.y >= m - 1u) discard;
     vec2 u = vL / vWH; if (vC.x > 0.5) u.x = 1.0 - u.x; if (vC.y > 0.5) u.y = 1.0 - u.y;
@@ -156,7 +186,7 @@ export class Compositor {
     this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uShow: { value: [1, 1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null } };
     for (const k in this.t) this.u[k] = { value: this.t[k] };
     this.cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    const MAX = 512, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1);
+    const MAX = 1400, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1);
     g.setAttribute('position', q.getAttribute('position')); g.setIndex(q.getIndex());
     this.inst = { aRect: new Float32Array(MAX * 4), aA: new Uint32Array(MAX * 4), aB: new Uint32Array(MAX * 4), aC: new Float32Array(MAX * 4) };
     for (const k in this.inst) { const a = new T.InstancedBufferAttribute(this.inst[k], 4); g.setAttribute(k, a); }
@@ -186,7 +216,7 @@ export class Compositor {
     const plan = stack.map(({ pack, exact }) => {
       const want = new Map(), S = pack.json.scale;
       const rect = (f, x, y, w, h) => { if (!want.has(f)) want.set(f, new Map()); want.get(f).set([x, y, w, h].join(), null); };
-      for (const o of pack.json.objects || []) for (const f of o.frames) for (const h of f.hd) rect(...h);
+      for (const o of pack.json.objects || []) for (const f of o.frames) for (const h of f.hd || []) rect(...h);
       if (pack.json.tiles) for (const t of pack.json.tiles.list) rect(pack.json.tiles.image, t[1], t[2], 8 * S, 8 * S);
       total += want.size; return { pack, exact, want, S };
     });
@@ -267,7 +297,7 @@ export class Compositor {
     // which tiles of each sprite survive the per-line limits
     const vis = t.tVis.image.data; vis.fill(0);
     const claimed = new Set(), quads = [];
-    for (const o of list?.objects || []) o.orders.forEach(n => claimed.add(n));
+    for (const o of list?.objects || []) if (o.pic >= 0 || o.F.hide) o.orders.forEach(n => claimed.add(n));
     const seen = new Map();
     for (let y = 0; y < c.h; y++) { const n = c.lines[y * 16 + 3]; if (!(c.lines[y * 16] & 1)) continue;
       for (let k = 0; k < n; k++) { const i = (y * 20 + k) * 2, a = c.obj[i], b = c.obj[i + 1], order = (b >>> 16) & 255;
@@ -276,11 +306,13 @@ export class Compositor {
         if (!q) { q = { order, a, size: (b >> 8) & 15, y: top, n: seen.size & 255 }; seen.set(id, q); quads.push(q); }
         vis[y * 256 + q.n] = b >>> 24; } }
     up('tVis');
-    for (const o of list?.objects || []) quads.push({ order: o.order, o });
-    quads.sort((p, q) => q.order - p.order || (p.o ? 1 : -1));
+    for (const o of list?.objects || []) if (o.pic >= 0 && !o.F.hide) quads.push({ order: o.order, o });
+    for (const f of list?.effects || []) quads.push({ order: f.order + (f.back ? 0.5 : 0), f });
+    quads.sort((p, q) => q.order - p.order || (p.f ? 1 : 0) - (q.f ? 1 : 0) || (p.o ? 1 : 0) - (q.o ? 1 : 0));
     const { aRect: R, aA: A, aB: B, aC: C } = this.inst; let n = 0;
     for (const q of quads) { if (n >= this.MAX) break; const i = n * 4;
-      if (!q.o) { R.set([(q.a >>> 16) - 128, q.y, ((q.size >> 2) + 1) * 8, ((q.size & 3) + 1) * 8], i); A.set([0, q.a & 0xffff, q.size, q.n], i); C.set([0, 0, 0, 0], i); }
+      if (q.f) { const f = q.f; R.set([f.x - f.w / 2, f.y - f.h / 2, f.w, f.h], i); A.set([2, f.order, f.shape, f.seed], i); B.set([f.c[0], f.c[1], f.c[2], 0], i); C.set([f.age, f.turn, f.prio, f.k], i); }
+      else if (!q.o) { R.set([(q.a >>> 16) - 128, q.y, ((q.size >> 2) + 1) * 8, ((q.size & 3) + 1) * 8], i); A.set([0, q.a & 0xffff, q.size, q.n], i); C.set([0, 0, 0, 0], i); }
       else { const o = q.o, F = o.F, h = F.hd[o.pic], w = h.w / h.scale, hh = h.h / h.scale, [W, H] = F.frame.size, [ax, ay] = F.frame.at, fx = o.fl & 1, fy = o.fl >> 1;
         R.set([o.x + (fx ? W - ax - w : ax), o.y + (fy ? H - ay - hh : ay), w, hh], i); A.set([1, o.order, h.page, tintRow(F.ref, o.pal)], i); B.set([h.x, h.y, h.w, h.h], i); C.set([fx, fy, o.prio, 0], i); }
       n++; }

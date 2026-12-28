@@ -10,7 +10,7 @@ const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: 
 const engine = new Engine($('#classic'), $('#hd'));
 const phone = matchMedia('(pointer: coarse)').matches; // touch only: playing, without the Studio
 let booted; const boot = () => booted ??= engine.init();
-const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true }), draw: drawSide });
+const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true }), hd: () => S.mode === 'classic' && setMode('hd') });
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
 const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') studio.draw(); return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
@@ -134,7 +134,7 @@ $('#demo').onclick = guard(async () => { $('#boot').textContent = 'Loading the d
 $('#tab-play').onclick = () => S.rom ? view('play') : null; $('#tab-studio').onclick = () => view('studio');
 $('#lever').onclick = e => { const m = e.target.dataset.mode; if (m) setMode(m); };
 $('#lever').onkeydown = e => { const l = ['classic', 'split', 'hd'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const m = l[(l.indexOf(S.mode) + d + 3) % 3]; setMode(m); $(`#lever [data-mode=${m}]`).focus(); };
-$('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => engine.call('reset'));
+$('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => { engine.unloop(); return engine.call('reset'); });
 $('#save').onclick = guard(async () => { await db.put('states', S.rom.sha, await engine.saveState()); $('#load').disabled = false; toast('Saved. Load brings you back here.'); });
 $('#load').onclick = guard(async () => { const s = await db.get('states', S.rom.sha); if (s) await engine.loadState(s); });
 $('#volume').oninput = e => { engine.setVolume(e.target.value / 100); try { localStorage.volume = e.target.value; } catch { } };

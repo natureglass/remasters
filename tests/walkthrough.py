@@ -40,6 +40,20 @@ with sync_playwright() as p:
     # click the hero on the paused screen
     hero = ev("(() => { const o = remasters.studio.found().sort((a, b) => b.F.pieces.length - a.F.pieces.length)[0], c = remasters.engine.c, r = document.querySelector('#screen').getBoundingClientRect(); return o && [o.F.obj.id, r.left + (o.x + o.F.frame.size[0] / 2) / c.w * r.width, r.top + (o.y + o.F.frame.size[1] / 2) / c.h * r.height]; })()")
     pg.mouse.click(hero[1], hero[2]); pg.wait_for_timeout(300); ok('clicking a character selects it', ev('remasters.studio.sel?.o.id') == hero[0], hero); pg.screenshot(path=T + '/3-object.png')
+    # effects
+    until("remasters.studio.sel"); base = ev("remasters.engine.stack.length"); pg.click('text=Add an explosion'); ok('an effect plays its moment over and over', until("remasters.engine.reel && remasters.engine.running", 60000)); at = [ev("remasters.engine.reel.at")]; back = 0
+    for _ in range(80):
+        pg.wait_for_timeout(60); at.append(ev("remasters.engine.reel?.at || 0")); back += at[-1] < at[-2]
+    ok('from the start again each time', back >= 1 and min(at) > 0, at); ok('with particles in place of the sprite', until("remasters.engine.list?.effects.length > 12", 20000)); ev('remasters.engine.stop()'); pg.wait_for_timeout(300)
+    if not ev("remasters.engine.list.effects.length > 12"):
+        for _ in range(300):
+            ev('remasters.engine.advance(1)')
+            if ev("remasters.engine.list.effects.length > 12"): break
+    big = "Math.max(0, ...remasters.engine.list.effects.map(q => q.w))"; w0 = ev(big); pg.evaluate("e => { e.value = 3; e.dispatchEvent(new Event('input')); }", pg.locator('.effect input[type=range]').first.element_handle()); ok('a slider acts on the paused picture at once', until(f"{big} > {w0 * 1.5}", 5000), [w0, ev(big)]); pg.screenshot(path=T + '/3-effect.png')
+    pg.click('.paints button[title=Blue]'); ok('so do the colours', until("remasters.engine.matcher.effects.live.every(e => e.f.rgb[1] === 0x6fb4ff)", 5000)); pg.wait_for_timeout(300)
+    pg.click('text=Use it on other objects too'); pg.locator('.shelf button[aria-pressed=false]').first.click(); pg.wait_for_timeout(700); ok('one effect can have several objects', ev("(async () => (await import('/app/studio/project.js')).effectList(remasters.studio.p)[0].object.length)()") == 2 and ev("remasters.engine.stack[0].pack.json.effects[0].object.length") == 2); pg.click('.panel >> text=Done'); pg.wait_for_timeout(200)
+    pg.click('text=Stop repeating'); ok('and the player can take over', ev("!remasters.engine.reel")); pg.click('.parts >> text=Effects'); pg.wait_for_timeout(200); ok('all effects are on one page', ev("document.querySelectorAll('.panel .shelf li').length") == 1); pg.locator('.panel .shelf button').first.click(); pg.wait_for_timeout(200); pg.locator('.effect >> text=Remove').click(); pg.wait_for_timeout(700); ok('an effect can be removed', ev("remasters.studio.p.effects.length") == 0 and ev("!remasters.engine.list?.effects.length"))
+    pg.click('text=Show it in the game'); until("remasters.studio.found().some(o => o.F.obj.id === remasters.studio.sel.o.id)", 30000); pg.wait_for_timeout(300)
     # extra frames, then paint a sheet and bring it back
     n = pg.locator('.frame.now input[type=number]').first; n.fill('3'); n.press('Enter'); pg.wait_for_timeout(300); ok('extra pictures can be added', ev('remasters.studio.sel.f.count') == 3)
     with pg.expect_download() as d: pg.locator('text=Save sheet to paint').first.click()

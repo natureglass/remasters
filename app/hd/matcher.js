@@ -1,5 +1,6 @@
 // Turns one captured frame plus a stack of packs into a list of things to draw in HD.
 import { whenTrue, hexColor } from './pack.js';
+import { Effects, bindEffects } from './effects.js';
 import { bands, place, tileKey, keyOfHash, fewDots } from './bands.js';
 
 // A background from a pack, with the lookups needed to find the screen on it.
@@ -20,8 +21,8 @@ const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, 
 const FIND = 0.98, KEEP = 0.95; // share of tiles that must agree to recognise a room, and to stay in it
 
 export class Matcher {
-  constructor() { this.packs = []; this.live = []; this.reset(); }
-  reset() { this.live = []; this.where = new Map(); this.tried = []; this.wrong = []; }
+  constructor() { this.packs = []; this.live = []; this.effects = new Effects(); this.reset(); }
+  reset() { this.effects.reset(); this.live = []; this.where = new Map(); this.tried = []; this.wrong = []; }
 
   // packs: [{ json, exact, place(file, x, y, w, h) -> atlas placement }] in order of priority
   setPacks(packs) {
@@ -29,8 +30,9 @@ export class Matcher {
     this.packs = packs; this.pieces = new Map(); this.scenes = []; this.tiles = new Map(); this.refs = [];
     const ref = colors => { const c = colors.map(hexColor); this.refs.push(c); return this.refs.length - 1; };
     packs.forEach((p, rank) => {
+      const fxOf = bindEffects(p.json);
       for (const o of p.json.objects || []) o.frames.forEach((f, index) => {
-        const F = { pack: p, rank, obj: o, uid: rank + '/' + o.id, index, frame: f, ref: ref(f.colors), hd: f.hd.map(h => p.place(...h)) };
+        const F = { pack: p, rank, obj: o, uid: rank + '/' + o.id, index, frame: f, ref: ref(f.colors), hd: (f.hd || []).map(h => p.place(...h)), fx: fxOf(o.id, index) }; F.hide = !!F.fx?.some(e => e.hide);
         if (F.hd.some(h => !h)) return;
         F.pieces = f.pieces.map(([h, w, hh, x, y, fl]) => ({ h, w: w * 8, hh: hh * 8, x, y, fl }));
         F.pieces.forEach((q, i) => { if (!this.pieces.has(q.h)) this.pieces.set(q.h, []); this.pieces.get(q.h).push([F, i]); });
@@ -42,13 +44,20 @@ export class Matcher {
       }
     });
     this.dots = new Map(); this.known = new Set([...this.scenes.flatMap(S => [...S.ids.keys()]), ...this.tiles.keys()].filter(Boolean));
+    // something that only has effects here can still get its art from a pack further down
+    const keyOf = F => F.frame.pieces.map(q => q.join('.')).sort().join('|'), all = new Set([...this.pieces.values()].flatMap(l => l.map(([F]) => F))), art = new Map(); for (const F of all) if (F.rank && F.hd.length && !F.obj.when) { const k = keyOf(F); if (!(art.get(k)?.rank < F.rank)) art.set(k, F); }
+    for (const F of all) if (!F.hd.length && art.size) { const A = art.get(keyOf(F)); if (A && A.rank > F.rank) Object.assign(F, { hd: A.hd, frame: A.frame, ref: A.ref }); }
     for (const l of this.pieces.values()) l.sort((a, b) => a[0].rank - b[0].rank || b[0].pieces.length - a[0].pieces.length);
+  }
+  // Other settings for the effects of the first pack, on the same objects. Whatever is on the screen changes along.
+  retune(effects) {
+    const p = this.packs[0]; if (!p) return; p.json.effects = effects; const fx = bindEffects(p.json); for (const l of this.pieces.values()) for (const [F] of l) if (!F.rank) { F.fx = fx(F.obj.id, F.index); F.hide = !!F.fx?.some(e => e.hide); } this.effects.retune(fx.all);
   }
   get empty() { return !this.packs.length; }
 
   frame(c, ram) {
     this.ram = ram;
-    return { objects: this.objects(c), planes: this.planes(c), tiles: this.tileTable(c) };
+    const objects = this.objects(c); return { objects, effects: this.effects.frame(c.frame, objects, c.w, c.h), planes: this.planes(c), tiles: this.tileTable(c) };
   }
 
   /* objects ------------------------------------------------------------- */
@@ -103,7 +112,7 @@ export class Matcher {
       o.since = m && m.F === o.F && now >= m.since && now - m.seen < 4 ? m.since : now;
       o.seen = now;
       const f = o.F.frame, n = o.F.hd.length, step = Math.floor((now - o.since) * n / (f.ticks || n));
-      o.pic = f.loop ? step % n : Math.min(n - 1, step);
+      o.pic = !n ? -1 : f.loop ? step % n : Math.min(n - 1, step);
     }
     this.live = list.map(o => ({ ...o, taken: false }));
   }

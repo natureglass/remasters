@@ -8,6 +8,7 @@ import { walk } from './studio/tree.js';
 let core, rom, region = 0, cheat = null, rate = 48000, spare = [], busy = false;
 // Everything that is played is remembered from power-on, so that the Studio can go through it. A saved game or a
 // loaded state starts a new piece.
+let hold = null, back = null; // for a moment to come back to
 let tape = null; const fresh = begin => { tape = { pieces: [{ begin, pads: [], set: [] }] }; };
 const post = (m, t) => self.postMessage(m, t || []);
 
@@ -19,8 +20,9 @@ const jobs = {
   async jump({ rec, to }) {
     busy = true; core.start(rom, rate, region); core.silent(1); if (rec.begin?.sram) core.setSram(rec.begin.sram); if (rec.begin?.state) core.load(rec.begin.state); const f = pokes(rec.set, core.poke); core.setCapture(0); let last = Date.now();
     for (let i = 0; i < to; i++) { f(i); core.frame(rec.pads[i * 2], rec.pads[i * 2 + 1], 1); if (i % 200 === 0 && Date.now() - last > 60) { last = Date.now(); await new Promise(r => setTimeout(r)); } }
-    core.silent(0); let i = to; cheat = () => f(i++); tape = null; busy = false;
+    core.silent(0); let i = to; cheat = () => f(i++); tape = null; hold = () => { const snap = core.snap(), at = i; return () => { i = at; core.restore(snap); }; }; busy = false;
   },
+  hold() { back = hold(); }, back() { back(); },
   // runs one or more frames; only the last one is captured
   run({ pads, back, ram, replay }) {
     if (back) spare.push(back); if (!replay) { if (!tape) fresh({ state: core.save() }); cheat = null; }

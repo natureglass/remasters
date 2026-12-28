@@ -1,6 +1,7 @@
 // A remaster in progress: merging scans, exporting sheets to paint, importing art, building the pack.
 import { paint } from './scan.js';
 import { FORMAT, zipPack, checkPack } from '../hd/pack.js';
+import { partOf } from '../hd/effects.js';
 import { zipSync, unzipSync, strToU8, strFromU8 } from '../../vendor/fflate.js';
 
 export const MARGIN = 8, SHEET = 4096, KEY = [255, 0, 255];
@@ -164,14 +165,22 @@ export const slug = s => (s || 'remaster').toLowerCase().normalize('NFKD').repla
 // The recordings may only show part of the game, so the share the author gives is taken into account.
 export const finished = p => Math.round(coverage(p) * (p.meta.part ?? 100) / 100);
 
+// A project knows the frames of an effect by what is on them, because frames can move to another place. In a pack
+// they are numbered: "hero 1-4".
+export function effectList(p) {
+  return (p.effects || []).map(({ keys, ...f }) => { const has = new Set(keys), object = []; for (const o of p.objects) { const on = o.frames.map(q => has.has(q.key)); if (!on.includes(true)) continue; if (!on.includes(false)) { object.push(o.id); continue; } for (let i = 0; i < on.length; i++) if (on[i]) { let k = i; while (on[k + 1]) k++; object.push(`${o.id} ${i + 1}${k > i ? '-' + (k + 1) : ''}`); i = k; } } return { object, ...f }; }).filter(f => f.object.length);
+}
+export const tidyEffects = p => { if (p.effects?.some(f => !f.keys)) p.effects = keyedEffects(p, p.effects); return p; }; // from version 1.7
+export const keyedEffects = (p, list) => list.map(({ object, ...f }) => ({ ...f, keys: [].concat(object).map(partOf).filter(Boolean).flatMap(q => (p.objects.find(o => o.id === q.id)?.frames || []).slice(q.from - 1, q.to).map(e => e.key)) }));
+
 // sheets: gather an object's pictures on one sheet (for saving); otherwise keep them apart (for quick previews)
 export async function buildPack(p, { sheets = false } = {}) {
-  const S = p.scale, files = {}, m = p.meta;
+  const S = p.scale, files = {}, m = p.meta, fx = effectList(p), alive = new Set(fx.flatMap(f => f.object.map(t => t.split(' ')[0])));
   const json = { format: FORMAT, id: slug([p.rom.title, m.name, m.author].filter(Boolean).join(' ')), name: m.name || 'Untitled remaster', version: m.version || '1.0.0', game: p.rom.title || 'Unknown game', author: m.author || 'Unknown', licence: m.licence || 'Not stated', style: m.style, credits: m.credits, scale: S, coverage: finished(p), roms: [{ label: p.rom.label || 'Original', sha256: p.rom.sha256 }], objects: [], scenes: [], music: [] };
   for (const o of p.objects) {
-    const frames = []; if (!doneFrames(o)) continue; let L, at;
+    const frames = [], live = alive.has(o.id); if (!doneFrames(o)) { if (live) json.objects.push({ id: o.id, name: o.name, frames: o.frames.map(f => ({ pieces: f.pieces, size: f.size, at: [0, 0], colors: f.colors })) }); continue; } let L, at;
     if (sheets) { L = layout(o, S); const [b, x] = await packed(await objectSheet(o, S, { guides: false })); at = `img/${o.id}.${x}`; files[at] = b; }
-    o.frames.forEach((f, i) => { if (!f.hd[0]) return; const hd = [], [w, h] = cellSize(f, S);
+    o.frames.forEach((f, i) => { if (!f.hd[0]) { if (live) frames.push({ pieces: f.pieces, size: f.size, at: [0, 0], colors: f.colors }); return; } const hd = [], [w, h] = cellSize(f, S);
       for (let k = 0; k < f.count; k++) { if (!f.hd[k]) continue; if (sheets) { const s = L.slots.find(s => s.i === i && s.p === k); hd.push([at, s.x, s.y, w, h]); } else { const n = `img/${o.id}-${i}-${k}.png`; files[n] = f.hd[k]; hd.push([n, 0, 0, w, h]); } }
       const e = { pieces: f.pieces, size: f.size, at: [-MARGIN, -MARGIN], colors: f.colors, hd }; if (f.ticks) e.ticks = f.ticks; if (f.loop) e.loop = true; frames.push(e); });
     const e = { id: o.id, name: o.name, frames }; if (o.when) e.when = o.when; json.objects.push(e);
@@ -179,6 +188,7 @@ export async function buildPack(p, { sheets = false } = {}) {
   for (const s of p.scenes) { if (!s.image) continue; const [b, x] = sheets ? await packedBlob(s.image) : [s.image, 'png'], n = `img/${s.id}.${x}`, e = { id: s.id, name: s.name, plane: s.plane, w: s.w, h: s.h, tiles: s.tiles, map: s.map, colors: s.colors, image: n }, k = sceneScale(s, S); if (k !== S) e.scale = k; if (s.when) e.when = s.when; files[n] = b; json.scenes.push(e); }
   const t = p.tiles.filter(t => t.blob);
   if (t.length) { const L = tileLayout(t.length, S), refs = [], list = []; t.forEach((x, i) => { const c = [...Array(16)].map((_, k) => { if (!k || !x.px.includes(k)) return null; const o = (x.pal * 16 + k) * 3; return [0, 1, 2].map(j => x.palette[o + j].toString(16).padStart(2, '0')).join(''); }), key = c.join(); let r = refs.findIndex(q => q.join() === key); if (r < 0) r = refs.push(c) - 1; list.push([x.h, ...L.at(i), r]); }); const [b, x] = await (sheets ? packed : async c => [await toBlob(c), 'png'])(await tileSheet(t, S)); files['img/tiles.' + x] = b; json.tiles = { image: 'img/tiles.' + x, colors: refs, list }; }
+  if (fx.length) json.effects = fx;
   p.music.forEach((x, i) => { if (!x.blob || !x.when) return; const n = `music/${i + 1}-${slug(x.name)}.${x.ext}`; files[n] = x.blob; json.music.push({ name: x.name, file: n, when: x.when, mute: x.mute, volume: x.volume, loop: x.loop !== false }); });
   return { json, files, file: async n => files[n] };
 }
@@ -227,15 +237,16 @@ export async function saveProject(p) {
 export function openProject(bytes) {
   const z = unzipSync(bytes); if (!z['project.json']) return null;
   const p = JSON.parse(strFromU8(z['project.json']), (k, v) => { if (!v || typeof v !== 'object') return v; if ('$blob' in v) return new Blob([z['data/' + v.$blob]], { type: v.type }); if ('$u8' in v) return z['data/' + v.$u8].slice(); if ('$u16' in v) return new Uint16Array(z['data/' + v.$u16].slice().buffer); return v; });
-  if (p.v !== VERSION) throw new Error('This project file was made with an older version of the Studio and can\'t be opened any more.'); return p;
+  if (p.v !== VERSION) throw new Error('This project file was made with an older version of the Studio and can\'t be opened any more.'); return tidyEffects(p);
 }
 // Continues from someone's finished pack (or your own, when the project file is lost).
 export async function fromPack(rom, pack) {
   const p = newProject(rom), j = pack.json, cache = new Map(), S = p.scale = j.scale;
   const bmp = async f => { if (!cache.has(f)) cache.set(f, await createImageBitmap(await pack.file(f))); return cache.get(f); };
   Object.assign(p.meta, { name: j.name, author: j.author, version: j.version, licence: j.licence, style: j.style || 'Faithful', credits: j.credits || '' });
-  for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length, hd, seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when }); }
+  for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd || []) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length || 1, hd: hd.length ? hd : [null], seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when }); }
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
+  if (j.effects) p.effects = keyedEffects(p, j.effects);
   for (const m of j.music || []) p.music.push({ name: m.name, when: m.when, mute: m.mute || [], volume: m.volume ?? 1, loop: m.loop, ext: m.file.split('.').pop(), blob: await pack.file(m.file) });
   if (j.tiles) for (const [h, x, y, c] of j.tiles.list) { const k = canvas(8 * S, 8 * S); k.getContext('2d').drawImage(await bmp(j.tiles.image), -x, -y); const cols = j.tiles.colors[c], palette = new Uint8Array(192), px = new Uint8Array(64); cols.forEach((v, i) => { if (v) { px[i] = i; for (let q = 0; q < 3; q++) palette[i * 3 + q] = parseInt(v.slice(q * 2, q * 2 + 2), 16); } }); p.tiles.push({ h, pal: 0, px, palette, blob: await toBlob(k), weight: 1 }); }
   for (const n of [...p.objects, ...p.scenes]) p.seq = Math.max(p.seq, +(/^(?:Object|Background) (\d+)$/.exec(n.name)?.[1] || 0)); return p;

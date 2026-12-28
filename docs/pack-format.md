@@ -40,6 +40,23 @@ A pack only changes what you see and hear. It can't contain scripts, and it neve
 - **colors**: the 16 palette colours the art was made for, `null` when unused. When the game fades, flashes or tints the palette, the same change is applied to the HD art. Two frames with the same pieces and other colors are variants; the nearest one is used.
 - **hd**: one or more pictures: file, x, y, width, height. Several are spread over **ticks** game frames. If the game moves on earlier, the picture does too. With **loop** they repeat.
 
+## effects
+
+Particles that go with a sprite: they are drawn by the player and need no pictures.
+
+```json
+{ "object": ["fireball 1-4", "flash"], "effect": "explosion", "size": 1.2, "time": 50, "colors": ["fff6cf", "ff9126", "6d1d0b"], "hide": true }
+```
+
+- **object**: the id of an object, or a list. `"hero 1-4"` means its first four frames, `"hero 3"` only the third. Everything in one list counts as one event, so a flash that turns into a fireball gives a single explosion.
+- **effect**: `explosion`, `trail` or `glow`.
+- **on**, for an explosion: `appear` (when the sprite shows up, the default) or `gone` (when it disappears, but not when it leaves the screen).
+- **size**: 1 is about as large as the sprite. **time**: how long it lasts, in game frames. For a glow, how fast it pulses. **strength**: how bright a glow is, 0 to 2.
+- **angle**, for a trail: which way it always goes, such as the flame of an engine. 0 is up, 90 right, 180 down. Without it, the trail goes against the direction of flight. With `"smoke": false` it is only a flame.
+- **colors**: hot, middle and cool. **hide**: don't show the sprite itself.
+
+An object that is only there for its effect needs no `hd` in its frames: the game's own sprite stays, or the art of a remaster further down when several are in use. Effects are drawn on the layer of their sprite, so scenery in front stays in front. They follow the frame counter of the game, so they stop when the game does. When there are more than the device can take, the oldest go first.
+
 ## scenes
 
 A whole area as one picture. `map` has `w * h` entries, each `tile * 4 + flips` pointing into `tiles`, `-1` for places that were never seen and `-2` for places that change during the game. The player finds the screen on this map by comparing tiles, so no level data is needed. `plane` is `A` (near), `B` (far) or `W` (fixed panel). `colors` has all four palettes. `scale` may be lower than the pack's for very large areas.

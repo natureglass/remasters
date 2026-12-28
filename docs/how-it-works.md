@@ -22,6 +22,12 @@ The Studio (`app/studio/`) goes through everything that was played or explored (
 - Shadow and highlight effects apply to HD art, but HD art can't create them.
 - HD objects ignore the console's limit on sprites per line, so they don't flicker.
 
+## Effects
+
+`app/hd/effects.js` follows the sprites that have an effect from frame to frame. Many games make sprites flicker, so one only counts as gone after four frames without it. Every particle is worked out from the frame it started at and a seed, without a simulation that has to keep running. `compositor.js` draws them in the same pass as the sprites, in the order of the hardware, with shapes made by the shader. The settings are in [the pack format](pack-format.md#effects).
+
+In the Studio (`app/studio/effectpanel.js`), an effect remembers its frames by what is on them, so it stays with them when frames move to another object. To show an effect, the worker replays a recording up to a moment, keeps a snapshot of the console, and goes back to that snapshot again and again. New settings go straight to the matcher (`retune`), without loading any art.
+
 ## Phones
 
 Devices with a touch screen as their main input get the player only, in dark colours (`@media (pointer: coarse)` in `style.css`, `phone` in `main.js`). Opening a game shows the player (`enter` in `main.js`), which covers the page by itself and so works in browsers without a full screen of their own. The controller is drawn in `index.html` and read in `input.js`. X Y Z show when the ROM's header says that it supports the pad with six buttons, or when somebody switches them on.

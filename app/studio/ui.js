@@ -7,16 +7,18 @@ import { planPages, recognise } from './pages.js';
 import { makeStarter } from './starter.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
+import { Effecting } from './effectpanel.js';
 import { CONFIG } from '../config.js';
 import { CHANNELS, openPackZip } from '../hd/pack.js';
 
 const STEPS = [['explore', 'Explore'], ['sheets', 'Paint'], ['music', 'Music'], ['pack', 'Finish']];
-const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
+const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
 
 export class Studio {
-  constructor(engine, { root, refresh }) {
-    this.e = engine; this.root = root; this.refresh = refresh; this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
+  constructor(engine, { root, refresh, hd }) {
+    this.e = engine; this.hd = hd; this.root = root; this.refresh = refresh; this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
     engine.addEventListener('frame', () => { if (this.on) this.outline(); });
+    engine.addEventListener('loop', () => { if (this.on) this.draw(); });
     setInterval(() => { if (this.on && this.p) this.collectPlay().catch(e => console.error(e)); }, 4000);
     engine.addEventListener('state', () => { if (this.on) { $('#screen').classList.toggle('picking', !engine.running); this.outline(); } });
     $('#screen').addEventListener('pointerdown', e => { if (this.on && !engine.running && !e.target.closest('#split')) this.pick(e); });
@@ -24,12 +26,12 @@ export class Studio {
     s.addEventListener('drop', guard(async e => { s.classList.remove('over'); const f = e.dataTransfer.files; if (!this.on || !this.sel || f.length !== 1 || !f[0].type.startsWith('image/') || this.known(f[0].name)) return; e.preventDefault(); await this.putPicture(this.sel.f, 0, f[0]); }));
   }
   async open(rom) {
-    await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? was : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
+    await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? P.tidyEffects(was) : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
     this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index();
   }
-  active(on) { this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) this.collectPlay().catch(e => console.error(e)); }
-  async go(step) { if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } if (part(step)) { await this.collectPlay(); await this.gather(); } this.step = step; this.draw(); this.outline(); }
-  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
+  active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) this.collectPlay().catch(e => console.error(e)); }
+  async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } if (part(step)) { await this.collectPlay(); await this.gather(); } this.step = step; this.draw(); this.outline(); }
+  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
 
   // call after every change
   changed(art) { clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); if (art) { this.index(); clearTimeout(this.artTimer); this.artTimer = setTimeout(guard(() => this.refresh()), 60); } clearTimeout(this.drawTimer); this.drawTimer = setTimeout(() => this.draw(), 0); }
@@ -44,7 +46,7 @@ export class Studio {
   pick(e) {
     const r = $('#screen').getBoundingClientRect(), c = this.e.c; if (!c) return; const x = (e.clientX - r.left) / r.width * c.w, y = (e.clientY - r.top) / r.height * c.h;
     const hit = this.found().filter(o => x >= o.x && y >= o.y && x < o.x + o.F.frame.size[0] && y < o.y + o.F.frame.size[1]).sort((a, b) => a.order - b.order)[0];
-    if (hit) { const o = this.p.objects.find(o => o.id === hit.F.obj.id); this.sel = { o, f: o.frames[hit.F.index] }; this.step = 'objects'; this.draw(); this.outline(); this.root.querySelector('.frame.now')?.scrollIntoView({ block: 'nearest' }); }
+    if (hit) { const o = this.p.objects.find(o => o.id === hit.F.obj.id); if (this.adding) return this.toggleIn(this.adding, o); this.sel = { o, f: o.frames[hit.F.index] }; this.step = 'objects'; this.draw(); this.outline(); this.root.querySelector('.frame.now')?.scrollIntoView({ block: 'nearest' }); }
     else if (c.usable && c.sprites().some(s => c.spriteHash(s) && x >= s.x && y >= s.y && x < s.x + s.w * 8 && y < s.y + s.h * 8)) toast('This sprite is not in your project yet. Choose Paint once more to add what came by since.');
     else toast('This spot is drawn as part of the background, not as a sprite. Look for it under Backgrounds or Loose tiles.');
   }
@@ -98,7 +100,7 @@ export class Studio {
   solidBox() { return h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', checked: this.solid, onchange: e => { this.solid = e.target.checked; } }), ' Plain magenta background, for painting apps that lose transparency')); }
   objectsPanel() {
     const p = this.p; if (!p.objects.length) return [h('h2', {}, 'Objects'), h('p', {}, 'Characters, enemies, items and score digits show up here once the game was explored.'), h('button', { class: 'main', onclick: () => { this.step = 'explore'; this.draw(); } }, 'Go to Explore')];
-    const sel = this.sel?.o; const out = [h('h2', {}, sel ? sel.name : 'Objects')];
+    if (this.adding && p.effects?.includes(this.adding)) return this.addingPart(this.adding); const sel = this.sel?.o; const out = [h('h2', {}, sel ? sel.name : 'Objects')];
     if (sel) out.push(...this.objectEditor(sel), h('h3', {}, 'All objects'));
     else out.push(h('p', {}, 'Pause the game and click something on the screen, or choose it here.'), h('div', { class: 'row' }, h('button', { onclick: guard(() => this.saveKit()) }, 'Save all sheets to paint'), h('button', { onclick: guard(async () => { const f = await pickFile('image/*,.zip', true); if (f.length) await this.take(f); }) }, 'Open painted sheets')), this.solidBox());
     out.push(h('ul', { class: 'shelf' }, p.objects.map(o => h('li', {}, h('button', { 'aria-pressed': String(o === sel), class: P.doneFrames(o) === o.frames.length ? 'done' : '', onclick: () => { this.sel = { o, f: o.frames[0] }; this.draw(); this.outline(); this.root.scrollTop = 0; } }, this.thumb(o.frames[0]), h('span', {}, `${o.name}, ${P.doneFrames(o)} of ${o.frames.length}`))))));
@@ -108,7 +110,7 @@ export class Studio {
   objectEditor(o) {
     const p = this.p, S = p.scale;
     return [h('label', { class: 'field' }, h('span', {}, 'Name'), h('input', { type: 'text', value: o.name, onchange: e => { o.name = e.target.value.trim() || o.name; this.changed(); } })),
-      this.sel && this.where(this.sel.f) ? h('button', { onclick: guard(() => this.show(this.sel.f)) }, 'Show it in the game') : null,
+      this.sel && this.where(this.sel.f) ? h('button', { onclick: guard(() => this.show(this.sel.f)) }, 'Show it in the game') : null, ...this.effectPart(o), h('h3', {}, 'Art'),
       this.sheetTools(o.id + '.png', opt => P.objectSheet(o, S, opt), f => P.importObject(o, S, f).then(n => toast(n ? `Added ${n} painted pictures.` : 'This sheet looks the same as before, so nothing was changed.'))), this.solidBox(),
       h('p', { class: 'fine' }, 'You can also drop a picture on a single slot below, or on the paused game to replace what is outlined.'),
       h('div', {}, o.frames.map((f, i) => this.frameRow(o, f, i))),
@@ -176,4 +178,4 @@ export class Studio {
       h('button', { class: 'link danger', onclick: () => { if (!confirm('Start again? This deletes everything in this project from this browser.')) return; this.p = P.newProject(p.rom); this.leave(); this.sel = null; this.step = 'explore'; this.changed(true); } }, 'Start again')];
   }
 }
-Object.assign(Studio.prototype, Exploring, Painting);
+Object.assign(Studio.prototype, Exploring, Painting, Effecting);
