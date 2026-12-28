@@ -9,9 +9,10 @@ Play your own Mega Drive (Genesis) games in the browser and switch between the o
 - **Your ROMs stay with you.** They are read on your device and never uploaded.
 - **Remasters are data only:** pictures, music and a JSON file. No scripts, no original graphics.
 - **Several remasters per game.** Pick one, or stack them so one fills the gaps of another.
+- **Made for phones too.** A dark player with a controller on the screen, after the original pad: eight directions, A B C and Start, with X Y Z for games that use them. The Studio needs a computer.
 - **A Studio that explores for you.** It plays the game by itself, finds characters, animations and levels, and shows how much of the game that is. Or play yourself: everything that comes by is collected.
-- **Paint the parts that matter first.** Everything comes on square sheets, the most visible ones first, with ready prompts for image generators such as Nano Banana. Drop the results back in any order. Add in-between pictures for smoother animation, and new music.
-- **Build on each other's work.** Share what you found as a starter, without any graphics, and the next person can begin painting at once.
+- **Paint the parts that matter first.** Everything comes on square sheets, the most visible ones first, with ready prompts for image generators such as Nano Banana. Drop the results back in any order: each sheet has a code in its name. Add in-between pictures for smoother animation, and new music.
+- **The same sheets for everybody.** Exploring gives the same result on every computer, and a game that was shared has one official set of sheets that only grows. So people can paint a game together.
 
 Approved remasters live in [remasters-packs](https://github.com/natureglass/remasters-packs).
 

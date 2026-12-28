@@ -1,5 +1,7 @@
 // Plays a game by itself to find as much of it as possible. It knows nothing about the game: it tries things from
 // many saved moments, keeps the moments that lead to something new, and goes on from there.
+// The same seed and the same number of frames always give the same result, on every computer: nothing in here may
+// depend on the clock, or on sums that browsers are allowed to round in their own way.
 import { Capture } from '../capture.js';
 import { pokes } from '../core.js';
 import { bands, fewDots, tileKey } from '../hd/bands.js';
@@ -8,20 +10,21 @@ const B = { up: 1, down: 2, left: 4, right: 8, b: 0x10, c: 0x20, a: 0x40, start:
 const mix = (h, s) => { h = Math.imul(h ^ s, 0x9e3779b1); h ^= h >>> 15; h = Math.imul(h, 0x85ebca6b); return (h ^ (h >>> 13)) >>> 0; };
 
 export class Explorer {
-  // name: tells several explorers of one game apart. map: a RomMap to tick off.
-  constructor(core, { seed = 1, name = '', map = null, post = () => {}, breathe = async () => {} } = {}) {
-    core.silent(1); core.log(map ? 1 : 0); Object.assign(this, { core, seed, name, map, post, breathe }); this.like = []; this.nodes = []; this.ids = new Map(); this.places = new Map(); this.tiles = new Map(); this.sprites = new Map(); this.quarters = new Map(); this.same = new Map();
+  // name: tells several explorers of one game apart. map: a RomMap to tick off. like: how somebody played.
+  constructor(core, { seed = 1, name = '', map = null, like = [], post = () => {}, breathe = async () => {} } = {}) {
+    core.silent(1); core.log(map ? 1 : 0); Object.assign(this, { core, seed, name, map, like, post, breathe }); this.nodes = []; this.ids = new Map(); this.places = new Map(); this.tiles = new Map(); this.sprites = new Map(); this.quarters = new Map(); this.same = new Map();
     this.frames = 0; this.habits = {}; this.keep = []; this.polls = 0; this.ends = []; this.loads = []; this.levels = 0; this.fresh = []; this.stop = false; this.root();
   }
   rnd() { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
+  low(n) { const r = this.rnd(); return Math.floor(r * r * n); } // mostly small numbers
   pick(l) { return l[Math.floor(this.rnd() * l.length)]; }
 
   // Nodes are saved moments. The first one is the console as it is switched on.
   add(n) { const q = { id: this.name + ':' + this.nodes.length, parent: null, pads: [], set: [], snap: this.core.snap(), visits: 0, kids: 0, gain: 0, depth: 0, level: 0, keys: [], ...n }; if (q.parent) q.parent.kids++; this.nodes.push(q); this.ids.set(q.id, q); return q; }
   root(begin) { const n = this.add({ id: begin ? 'b' + this.nodes.length : 'root', begin }); return n; }
   branch(parent, pads, set, info = {}) { const n = this.add({ parent, pads, set, depth: parent.depth + pads.length, level: parent.level, keys: this.fresh, ...info }); this.fresh = []; this.post('node', n); return n; }
-  // Puts the console at a node, also when its saved moment was thrown away.
-  goto(n) { const way = []; while (!n.snap) { way.push(n); n = n.parent; } this.core.restore(n.snap); while (way.length) this.run(way.pop()); }
+  // Puts the console at a node, also when its saved moment was thrown away. Getting there doesn't count as playing.
+  goto(n) { const way = [], { frames } = this; while (!n.snap) { way.push(n); n = n.parent; } this.core.restore(n.snap); while (way.length) { const q = way.pop(); this.run(q); q.snap = this.core.snap(); } this.frames = frames; }
   run({ pads, set }, from = 0, to = pads.length) { const cheat = pokes(set, this.core.poke); this.core.setCapture(0); for (let i = 0; i < to; i++) { if (i < from) continue; cheat(i); this.core.frame(pads[i] & 0xffff, pads[i] >>> 16, 1); this.frames++; } }
 
   // Everything pressed and changed from the first moment up to a node, and a way to go back to any frame of that.
@@ -78,15 +81,15 @@ export class Explorer {
   /* where to go on ---------------------------------------------------------- */
   // Every level gets its turn. Within a level, moments that nothing followed yet come first.
   choose() {
-    const by = new Map(); for (const n of this.nodes) if (n.snap && !n.over) { const l = by.get(n.level); if (l) l.push(n); else by.set(n.level, [n]); } if (by.size > 1 && this.rnd() < 0.96) by.delete(0);
+    const by = new Map(); for (const n of this.nodes) if ((n.snap || n.old) && !n.over) { const l = by.get(n.level); if (l) l.push(n); else by.set(n.level, [n]); } if (by.size > 1 && this.rnd() < 0.96) by.delete(0);
     const l = this.pick([...by.values()]); if (this.rnd() < 0.5) { let far = null; for (const n of l) if (!n.kids && !n.view?.dark && (!far || (n.visits - far.visits || far.depth - n.depth) < 0)) far = n; if (far) return far; } // half of the time: on from an end
-    let best = null, top = -1; for (let i = 0; i < 40; i++) { const n = this.rnd() < 0.6 ? l[l.length - 1 - Math.floor(this.rnd() ** 2 * l.length)] : this.pick(l), v = (1 + Math.sqrt(n.gain)) / (1 + n.visits * 1.5 + n.kids) * (0.5 + this.rnd()); if (v > top) { top = v; best = n; } } return best;
+    let best = null, top = -1; for (let i = 0; i < 40; i++) { const n = this.rnd() < 0.6 ? l[l.length - 1 - this.low(l.length)] : this.pick(l), v = (1 + Math.sqrt(n.gain)) / (1 + n.visits * 1.5 + n.kids) * (0.5 + this.rnd()); if (v > top) { top = v; best = n; } } return best;
   }
   // Keeps energy and the like from going down, once it is known where the game stores them.
   guard(set, i) { for (const g of this.keep) { const v = this.core.byte(g.a); if (g.v !== undefined && v < g.v) { this.core.poke(g.a, g.v); set.push([i, i + 1, g.a, g.v]); } else g.v = v; } }
   // One attempt from one saved moment. Returns how much was new.
   attempt(from = this.choose()) {
-    from.visits++; this.goto(from); let node = from, pads = [], set = [], quiet = 0, total = 0, owed = 0, last = null, load = null, cut = 0, all = [], every = []; const press = this.plan(); let patience = 240 + this.rnd() ** 2 * 1200; for (const g of this.keep) g.v = undefined; this.shown = from.view; this.fresh = [];
+    from.visits++; this.goto(from); let node = from, pads = [], set = [], quiet = 0, total = 0, owed = 0, last = null, load = null, cut = 0, all = [], every = []; const press = this.plan(); let patience = 240 + this.low(1200); for (const g of this.keep) g.v = undefined; this.shown = from.view; this.fresh = [];
     for (let i = 0; quiet < patience && i < 5000; i++) {
       if (this.keep.length) { const n = set.length; this.guard(set, pads.length); for (const q of set.slice(n)) every.push([all.length, all.length + 1, q[2], q[3]]); }
       const p = press(i), look = i % LOOK === LOOK - 1; this.step(p, look, i % LOOK === LOOK - 2); pads.push(p); all.push(p); quiet++; if (!look) continue;
@@ -109,12 +112,12 @@ export class Explorer {
   deaths() { const by = new Map(); for (const e of this.ends) { const o = by.get(e.from); if (!o || e.at > o.at) by.set(e.from, e); } return [...by.values()].sort((a, b) => Math.min(b.at, 900) * b.from.depth - Math.min(a.at, 900) * a.from.depth); }
   // Energy goes down in nearly every one of them, and may jump back to full once a life is lost. So let the endings
   // vote, and then see with which of these the game goes on when they can't go down.
-  async huntLife() {
-    const l = this.deaths().filter(e => e.at < 1600).slice(0, 10), votes = new Map(); for (const e of l) { await this.breathe(); if (this.stop) return false; for (const [a, k] of this.falls(e)) { const v = votes.get(a) || { a, k: 0, in: [] }; v.k += Math.min(k, 6); v.in.push(e); votes.set(a, v); } }
+  async huntLife(frames) {
+    const end = this.frames + frames, late = () => this.stop || this.frames > end, l = this.deaths().filter(e => e.at < 1600).slice(0, 10), votes = new Map(); for (const e of l) { await this.breathe(); if (late()) return false; for (const [a, k] of this.falls(e)) { const v = votes.get(a) || { a, k: 0, in: [] }; v.k += Math.min(k, 6); v.in.push(e); votes.set(a, v); } }
     const best = [...votes.values()].filter(v => v.in.length > 1).sort((a, b) => b.in.length - a.in.length || b.k - a.k).slice(0, 72);
     for (const e of l) for (let i = 0; i < best.length; i += 8) {
-      const some = best.slice(i, i + 8).filter(v => v.in.includes(e) && !v.no); if (!some.length) continue; await this.breathe(); if (this.stop || this.keep.length) return false; if (!this.lasts(e, some.map(v => v.a))) continue;
-      for (const v of some) { await this.breathe(); if (!this.lasts(e, [v.a])) continue; let yes = 0, n = 0; for (const x of v.in) { if (x === e || n === 5) continue; n++; if (this.lasts(x, [v.a])) yes++; await this.breathe(); } if (yes >= 2 && yes >= n * 0.5) { this.know(v.a); this.post('found', { life: v.a }); return true; } v.no = true; }
+      const some = best.slice(i, i + 8).filter(v => v.in.includes(e) && !v.no); if (!some.length) continue; await this.breathe(); if (late()) return false; if (!this.lasts(e, some.map(v => v.a))) continue;
+      for (const v of some) { await this.breathe(); if (late()) return false; if (!this.lasts(e, [v.a])) continue; let yes = 0, n = 0; for (const x of v.in) { if (x === e || n === 5) continue; n++; if (this.lasts(x, [v.a])) yes++; await this.breathe(); } if (yes >= 2 && yes >= n * 0.5) { this.know(v.a); return true; } v.no = true; }
     }
     this.ends = []; return false;
   }
@@ -133,11 +136,8 @@ export class Explorer {
 
   /* levels --------------------------------------------------------------------- */
   // While a level loads, the game reads its number. Try every small number it reads there, and see which one brings
-  // up another level. Starts with the picture that most of the playing followed.
-  async huntLevels(seconds = 50) {
-    const l = this.loads.filter(q => !q.tried).sort((a, b) => b.time - a.time), most = Math.max(...this.loads.map(q => q.time)); for (const q of l.filter(q => q.time > 20 && q.time > most * 0.3).slice(0, 2)) { q.tried = true; const r = await this.numbers(q, Date.now() + seconds * 1000); if (this.stop || this.levels) return false; if (r) { this.openLevels(r); this.post('found', { levels: r }); return true; } } return false;
-  }
-  async numbers({ from, pads, cut, set }, deadline) {
+  // up another level. part, parts: several explorers divide the numbers between them.
+  async numbers({ from, pads, cut, set }, last, part, parts) {
     const { core } = this, line = this.line(from, pads, set), end = line.pads.length, dark = end - pads.length + cut, first = new Set(), stops = [...new Set([dark - 40, dark, (dark + end) >> 1, end - 30, dark - 200, dark - 500])].filter(a => a >= 0 && a < end - 4); let best = null;
     const show = tries => { for (let k = 0; k < 24 * tries; k++) { this.step(0, k % 24 === 23, k % 24 === 22); if (k % 24 === 23) { const o = this.look(true); if (!o.dark && o.set.size > 20) return o; } } return null; };
     this.seek(line, end); const base = show(6), grain = base && seams(this.c); if (!base) return null; const fine = o => o && o.set.size > 40 && seams(this.c) > grain * 0.9;
@@ -145,8 +145,9 @@ export class Explorer {
       this.seek(line, at); const s = core.snap(), r0 = core.ram(); core.log(2); this.run(line, at, end); const used = core.ramLog(), r1 = core.ram(); core.log(this.map ? 1 : 0); const list = [];
       for (let a = 0; a < 0xff00; a++) if (used[a] & 1 && r0[a] < 64 && !first.has(a)) { first.add(a); list.push([a, (r0[a] === r1[a] ? 0 : 2) + (r0[a] < 16 ? 0 : 1)]); } list.sort((x, y) => x[1] - y[1]); list.length = Math.min(list.length, 500);
       const given = (a, v) => { core.restore(s); core.poke(a, v); this.run(line, at, end); return show(6); };
-      for (const [a] of list) {
-        await this.breathe(); if (this.stop || this.levels || Date.now() > deadline) return best; const v = r0[a], o = given(a, v + 1); if (!fine(o) || !other(base, o)) continue;
+      for (const [k, [a]] of list.entries()) {
+        if (k % parts !== part) continue;
+        await this.breathe(); if (this.stop || this.frames > last) return best; const v = r0[a], o = given(a, v + 1); if (!fine(o) || !other(base, o)) continue;
         const seen = [{ v, set: base.set }]; let miss = 0; for (let w = 0; w < 64 && miss < 4; w++) { if (w === v) continue; const q = given(a, w); if (fine(q) && seen.every(k => other(k, q))) { seen.push({ v: w, set: q.set }); miss = 0; } else if (w > v) miss++; }
         if (seen.length > (best?.values.length || 2)) best = { a, at, base: v, values: seen.map(q => q.v).sort((x, y) => x - y), pads: line.pads.slice(0, end), set: line.set.filter(q => q[0] < end) };
       }
@@ -169,25 +170,32 @@ export class Explorer {
     this.at = this.branch(this.at, pads, set, { id: 'you' + (this.yours = (this.yours || 0) + 1), user: true, view: last, gain: 5 }); this.trim();
   }
   // Takes up what was found on another day: the pieces, and the names of everything that is known already.
-  resume(segs, known) { const l = segs.map(s => { const pads = Array.from({ length: s.pads.length / 2 }, (_, i) => s.pads[i * 2] | s.pads[i * 2 + 1] << 16); return pads; }), at = []; segs.forEach((s, i) => { if (s.begin || (s.from >= 0 && !at[s.from])) return; const parent = s.from >= 0 ? at[s.from] : this.ids.get('root'); at[i] = this.add({ id: 's' + i, parent, pads: l[i], set: s.set || [], snap: null, depth: parent.depth + l[i].length, level: s.level || 0, gain: 1 }); }); for (const k of known.keys) (typeof k === 'string' ? this.sprites : this.tiles).set(k, 1); for (const k of known.places) this.places.set(k, 1); this.levels = known.levels || 0; for (const a of known.keep || []) this.know(a); }
+  resume(segs, known) { const l = segs.map(s => { const pads = Array.from({ length: s.pads.length / 2 }, (_, i) => s.pads[i * 2] | s.pads[i * 2 + 1] << 16); return pads; }), at = []; segs.forEach((s, i) => { if (s.begin || (s.from >= 0 && !at[s.from])) return; const parent = s.from >= 0 ? at[s.from] : this.ids.get('root'); at[i] = this.add({ id: 's' + i, parent, pads: l[i], set: s.set || [], snap: null, old: true, depth: parent.depth + l[i].length, level: s.level || 0, gain: 1 }); }); for (const k of known.keys) (typeof k === 'string' ? this.sprites : this.tiles).set(k, 1); for (const k of known.places) this.places.set(k, 1); this.levels = known.levels || 0; for (const a of known.keep || []) this.know(a); }
 
   /* all together ------------------------------------------------------------------------ */
-  async explore() {
-    let next = this.frames + 30000, tries = 0; this.stop = false;
-    while (!this.stop) {
-      this.attempt(); this.post('attempt', 1); await this.breathe(); if (this.frames < next || this.stop) continue;
-      if (!this.keep.length && this.deaths().length > 3) { this.post('doing', 'life'); await this.huntLife(); } if (!this.levels && this.loads.length && !this.stop) { this.post('doing', 'levels'); await this.huntLevels(); } this.core.forget(); this.post('doing', 'play'); next = this.frames + 30000 + 15000 * ++tries;
-    }
+  /* rounds ------------------------------------------------------------------------ */
+  // What this explorer has to offer to a search by all of them, told from the moment the console is switched on.
+  leads() {
+    const full = q => { const l = this.line(q.from, q.pads, q.set); return { pads: l.pads.slice(0, q.from.depth), set: l.set, rest: q.pads }; };
+    return { ends: this.deaths().filter(e => e.at < 1600).slice(0, 6).map(e => ({ ...full(e), at: e.at })), loads: this.loads.map((q, k) => [q, k]).filter(([q]) => q.time > 20).sort(([a], [b]) => b.time - a.time).slice(0, 3).map(([q]) => ({ ...full(q), cut: q.cut, time: q.time, look: [...q.view.set] })) };
+  }
+  start({ pads, set }) { return { parent: this.ids.get('root'), pads, set: set.filter(q => q[0] < pads.length), snap: null, depth: pads.length }; }
+  // One job of a round: playing for a number of frames, or looking for energy or levels with at most that many.
+  async work(job, frames, { ends, load, part, parts }) {
+    this.stop = false;
+    if (job === 'life') { this.ends = ends.map(e => ({ from: this.start(e), pads: e.rest, at: e.at })); return await this.huntLife(frames) ? { life: this.keep[0].a } : {}; }
+    if (job === 'levels') return { levels: await this.numbers({ from: this.start(load), pads: load.rest, cut: load.cut, set: load.set.filter(q => q[0] >= load.pads.length).map(([a, b, c, v]) => [a - load.pads.length, b - load.pads.length, c, v]) }, this.frames + frames, part, parts) };
+    const end = this.frames + frames; while (this.frames < end && !this.stop) { this.attempt(); this.post('attempt', 1); await this.breathe(); } this.core.forget(); return {};
   }
 
   // Saved moments are the only thing that takes memory; the least useful ones go first. They can still be replayed.
-  trim(most = 700) { const l = this.nodes.filter(n => n.snap); if (l.length <= most) return; l.sort((a, b) => a.gain / (1 + a.visits) - b.gain / (1 + b.visits)); for (const n of l.slice(0, l.length - most + 60)) if (n.parent) n.snap = null; }
+  trim(most = 260) { const l = this.nodes.filter(n => n.snap); if (l.length <= most) return; l.sort((a, b) => a.gain / (1 + a.visits) - b.gain / (1 + b.visits)); for (const n of l.slice(0, l.length - most + 60)) if (n.parent) { n.snap = null; n.old = false; } }
 }
 
 // A tile's 32 bytes as they stand in the cartridge.
 const bytes = (c, snap, t) => { const o = snap * 0x10000 + t * 32, px = new Uint8Array(32); for (let i = 0; i < 32; i++) px[i] = c.vram[o + (i ^ 1)]; return px; };
 // Two pictures with next to nothing in common.
-const other = (a, b) => { const [s, l] = a.set.size < b.set.size ? [a.set, b.set] : [b.set, a.set]; if (l.size < 12) return false; let n = 0; for (const k of s) if (l.has(k)) n++; return n < Math.max(4, l.size * 0.25); };
+export const other = (a, b) => { const [s, l] = a.set.size < b.set.size ? [a.set, b.set] : [b.set, a.set]; if (l.size < 12) return false; let n = 0; for (const k of s) if (l.has(k)) n++; return n < Math.max(4, l.size * 0.25); };
 // How well neighbouring tiles go together: is the step from one tile to the next as smooth as steps inside a tile?
 // It is in real backgrounds, and it isn't when random memory is shown as one.
 export function seams(c) {

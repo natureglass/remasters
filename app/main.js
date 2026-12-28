@@ -8,6 +8,7 @@ import { h, $, toast, guard, pickFile } from './dom.js';
 
 const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: [], starters: [], reached: [] } };
 const engine = new Engine($('#classic'), $('#hd'));
+const phone = matchMedia('(pointer: coarse)').matches; // touch only: playing, without the Studio
 let booted; const boot = () => booted ??= engine.init();
 const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true }), draw: drawSide });
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
@@ -17,7 +18,7 @@ $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
 /* the games there is something for ------------------------------------------- */
 const DEMO = 'c44c1d349ac7835b9a410ef3f58e9800897726c72be646208cf62dc9c8e0b975'; // a free game that comes with the site
 function listGames() {
-  const all = catalogue(S.index), search = $('#games-search'), box = search.querySelector('input'); search.hidden = all.length < 9;
+  const all = catalogue(S.index).filter(g => !phone || g.packs.length), search = $('#games-search'), box = search.querySelector('input'); search.hidden = all.length < 9;
   const draw = () => { const q = box.value.trim().toLowerCase(), l = all.filter(g => g.title.toLowerCase().includes(q)); $('#games-list').replaceChildren(...(l.length ? l.map(card) : [h('li', { class: 'fine' }, all.length ? 'Nobody has made a remaster of that game yet.' : 'The list can\'t be reached right now.')])); };
   const card = g => {
     const p = g.packs[0], v = [...new Set(g.roms.map(r => version(r.label)))], demo = g.roms.some(r => r.sha256 === DEMO);
@@ -38,11 +39,11 @@ async function openRom(name, bytes) {
   await keepSram(); S.rom = { bytes: rom, sha: await sha256(rom), title: info.title || f.name.replace(/\.[^.]+$/, ''), info, file: f.name };
   view(S.view === 'studio' ? 'studio' : 'play'); setMode('classic'); await engine.setPacks([]); S.stack = []; await engine.start(rom);
   const mem = S.mem = await db.get('games', S.rom.sha) || {}; if (mem.sram) await engine.call('setSram', { data: mem.sram });
-  $('#game-name').textContent = S.rom.title; $('#load').disabled = !await db.get('states', S.rom.sha);
+  if (phone) { leave(); enter(); } $('#game-name').textContent = S.rom.title; $('#load').disabled = !await db.get('states', S.rom.sha);
   await library; if (S.want && !S.want.roms.some(r => r.sha256 === S.rom.sha)) toast(sameTitle(S.want.title) ? `This is another version of ${S.want.title}. The remaster was made for: ${S.want.roms.map(r => version(r.label)).join(', or ')}. Some art may still fit.` : `This is ${S.rom.title}, not the version of ${S.want.title} that the remaster was made for.`, true);
   S.options = [...forRom(S.index, S.rom.sha)]; S.others = S.options.length ? [] : forTitle(S.index, info);
   for (const b of mem.own || []) try { S.options.push(own(await openPackZip(b), b)); } catch { /* an old file the format has moved past */ }
-  await studio.open(S.rom);
+  if (!phone) await studio.open(S.rom);
   let pick = (mem.stack || []).map(id => S.options.find(o => o.id === id)).filter(Boolean);
   if (!mem.stack) { const best = S.options.find(o => o.exact && !o.mine) || S.options.find(o => o.exact); if (best) pick = [best]; }
   else if (pick[0] && !pick[0].mine) { const top = S.options.find(o => o.exact && !o.mine); if (top && top !== pick[0] && top.score > pick[0].score && mem.told !== top.id) { toast(`A higher rated remaster is available: ${top.name}`); remember({ told: top.id }); } }
@@ -58,7 +59,7 @@ async function openFiles(files) {
   if (S.view === 'studio' && S.rom && files.every(f => /\.(png|webp|jpe?g|zip|mp3|ogg|m4a|wav)$/i.test(f.name)) && await studio.take(files)) return;
   const lists = files.filter(f => /\.json$/i.test(f.name)); if (lists.length) {
     if (!S.rom) { let j; try { j = JSON.parse(await lists[0].text()); } catch { /* said below */ } throw new Error(j?.kind === 'remasters-starter' ? `This is a starter for ${j.game}. Open your own copy of the game first (${(j.roms || []).map(r => version(r.label)).join(', or ')}), then this file.` : `${lists[0].name} is not a ROM, a remaster or a starter.`); }
-    view('studio'); return studio.openStarters(lists);
+    view('studio'); return studio.openStarter(lists[0]);
   }
   const f = files[0], bytes = new Uint8Array(await f.arrayBuffer());
   if (/\.zip$/i.test(f.name)) {
@@ -75,17 +76,21 @@ async function openFiles(files) {
 const sameTitle = t => { const n = s => s.toLowerCase().replace(/[^a-z0-9]/g, ''); return n(t) === n(S.rom.title); };
 
 /* remasters ---------------------------------------------------------------- */
-async function usePacks(list, { remember: keep = true, quiet = false } = {}) {
+let latest = 0, before = Promise.resolve();
+// One after the other, so that a slow one can't undo a choice that was made after it.
+function usePacks(list, o) { const n = ++latest, run = before.then(() => n === latest ? loadPacks(list, o) : null); before = run.catch(() => {}); return run; }
+async function loadPacks(list, { remember: keep = true, quiet = false } = {}) {
   const cover = $('#cover'), text = cover.firstElementChild; if (!quiet) { cover.hidden = false; text.textContent = 'Loading the remaster'; }
   try {
     const stack = []; for (const o of list) { o.pack ??= await openPackUrl(o.base); stack.push({ pack: o.pack, exact: o.exact }); }
     const mine = S.view === 'studio' && await studio.preview(); if (mine) stack.unshift(mine);
     await engine.setPacks(stack, p => { text.textContent = `Loading the remaster ${Math.round(p * 100)}%`; }); S.stack = list; if (keep) remember({ stack: list.map(o => o.id) });
   } finally { cover.hidden = true; }
+  $('#flip').classList.toggle('none', !S.stack.length);
   drawSide();
 }
 function setMode(m) {
-  S.mode = m; engine.setMode(m); $('#split').hidden = m !== 'split'; $('#hd').style.clipPath = m === 'split' ? 'inset(0 0 0 var(--x, 50%))' : '';
+  S.mode = m; engine.setMode(m); $('#flip').setAttribute('aria-checked', m !== 'classic'); $('#split').hidden = m !== 'split'; $('#hd').style.clipPath = m === 'split' ? 'inset(0 0 0 var(--x, 50%))' : '';
   for (const b of $('#lever').children) b.setAttribute('aria-checked', b.dataset.mode === m);
 }
 function drawSide() {
@@ -109,14 +114,15 @@ function drawSide() {
   r.append(h('h2', {}, 'Remasters'));
   if (on.length > 1) r.append(h('p', { class: 'fine' }, 'The top one wins. The others fill in what it leaves out.'));
   if (all.length) r.append(h('div', {}, all.map(card)));
-  else r.append(h('p', {}, extra.length ? 'Nothing is made for this exact revision yet, but these are for the same game.' : 'Nobody has published a remaster of this game yet. You can play the original, open a remaster you have, or start one in the Studio.'));
+  else r.append(h('p', {}, extra.length ? 'Nothing is made for this exact revision yet, but these are for the same game.' : 'Nobody has published a remaster of this game yet. You can play the original' + (phone ? ' or open a remaster you have.' : ', open a remaster you have, or start one in the Studio.')));
   if (extra.length) r.append(h('div', {}, extra.map(card)));
-  r.append(h('div', { class: 'row' }, h('button', { onclick: guard(async () => openFiles(await pickFile('.zip'))) }, 'Open a remaster file'), h('button', { onclick: () => view('studio') }, 'Make your own')));
+  r.append(h('div', { class: 'row' }, h('button', { onclick: guard(async () => openFiles(await pickFile('.zip'))) }, 'Open a remaster file'), phone ? null : h('button', { onclick: () => view('studio') }, 'Make your own')));
   if (!S.index.reached.some(u => u === CONFIG.packIndexes[0])) r.append(h('p', { class: 'fine' }, 'The list of approved remasters can\'t be reached right now.'));
 }
 
 /* page ----------------------------------------------------------------------- */
 function view(v) {
+  if (v === 'studio' && phone) return toast('The Studio needs a computer. You can play here.');
   if (v === 'studio' && !S.rom) return toast('Open a game first, then you can remaster it.');
   const was = S.view; S.view = v; document.body.dataset.view = v; $('#welcome').hidden = $('#games').hidden = v !== 'welcome'; $('#bench').hidden = v === 'welcome'; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
   $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio'); $('#guide').target = v === 'welcome' ? '' : '_blank'; /* a game that is open stays open */
@@ -132,10 +138,26 @@ $('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => e
 $('#save').onclick = guard(async () => { await db.put('states', S.rom.sha, await engine.saveState()); $('#load').disabled = false; toast('Saved. Load brings you back here.'); });
 $('#load').onclick = guard(async () => { const s = await db.get('states', S.rom.sha); if (s) await engine.loadState(s); });
 $('#volume').oninput = e => { engine.setVolume(e.target.value / 100); try { localStorage.volume = e.target.value; } catch { } };
-$('#full').onclick = () => ($('#stage').requestFullscreen || $('#stage').webkitRequestFullscreen)?.call($('#stage'));
+$('#full').onclick = () => { if (phone) enter(); else ($('#stage').requestFullscreen || $('#stage').webkitRequestFullscreen)?.call($('#stage')); };
+/* The player on a phone: the game and the buttons to play it. It covers the page by itself, so it works in every
+   browser; the button in the bar hides the browser as well, where that is possible. */
+const tidy = t => t === t.toUpperCase() ? t.toLowerCase().replace(/[a-z0-9']+/g, (w, i) => i && /^(the|of|and|a|an|in|on|to|for|vs)$/.test(w) ? w : /^[ivx]+$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)) : t, saved = (k, d) => { try { return localStorage[k] ?? d; } catch { return d; } }, keep = (k, v) => { try { localStorage[k] = v; } catch { } };
+function pad() { const p = saved('pad', 'auto'); document.body.classList.toggle('six', p === 'auto' ? !!S.rom?.info.six : p === '6'); engine.input.buzz = saved('buzz', '1') === '1'; }
+function enter() { if (!S.rom || document.body.classList.contains('full')) return; pad(); $('#bar-game').textContent = tidy(S.rom.title); document.body.classList.add('full'); scrollTo(0, 0); if (S.mode === 'split') setMode('hd'); history.pushState({ full: 1 }, ''); engine.play(); }
+function leave() { if (!document.body.classList.contains('full')) return; document.body.classList.remove('full'); engine.input.touch = 0; engine.stop(); if (document.fullscreenElement) document.exitFullscreen(); if (history.state?.full) history.back(); }
+// A panel from the bottom of the screen. The game waits while it is open.
+function sheet(title, ...kids) { const d = $('#sheet'), on = engine.running; engine.stop(); d.replaceChildren(h('h2', {}, title), h('div', {}, kids, h('button', { class: 'main', onclick: () => d.close() }, 'Back to the game'))); d.onclick = e => { if (e.target === d) d.close(); }; d.onclose = () => { if (on && document.body.classList.contains('full')) engine.play(); }; d.showModal(); }
+const then = f => guard(async () => { $('#sheet').close(); await f(); });
+$('#more').onclick = () => sheet(tidy(S.rom.title), h('button', { onclick: then(() => $('#save').onclick()) }, 'Save this moment'), h('button', { disabled: $('#load').disabled, onclick: then(() => $('#load').onclick()) }, 'Load the saved moment'), h('button', { onclick: then(() => engine.call('reset')) }, 'Restart the game'), h('button', { onclick: then(leave) }, 'Remasters and other games'));
+$('#set').onclick = () => sheet('Settings', h('label', { class: 'field' }, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 100, value: $('#volume').value, oninput: e => { $('#volume').value = e.target.value; $('#volume').oninput(e); } })),
+  h('label', { class: 'field' }, h('span', {}, 'Buttons'), h('select', { onchange: e => { keep('pad', e.target.value); pad(); } }, [['auto', 'Whatever the game was made for'], ['3', 'Three: A B C'], ['6', 'Six: A B C and X Y Z']].map(([v, t]) => h('option', { value: v, selected: saved('pad', 'auto') === v }, t)))),
+  navigator.vibrate ? h('label', { class: 'tick' }, 'Vibrate on every press', h('input', { type: 'checkbox', checked: saved('buzz', '1') === '1', onchange: e => { keep('buzz', e.target.checked ? '1' : '0'); pad(); } })) : null);
+$('#wide').onclick = guard(async () => { const page = document.documentElement; if (document.fullscreenElement) return document.exitFullscreen(); if (!page.requestFullscreen) throw new Error('This browser has no full screen. Add the site to your home screen to play without the browser around it.'); await page.requestFullscreen({ navigationUI: 'hide' }); });
+$('#flip').onclick = () => { if (!S.stack.length) return toast('There is no HD version of this game yet.'); setMode(S.mode === 'hd' ? 'classic' : 'hd'); };
+if (phone) { addEventListener('popstate', leave); $('#screen').addEventListener('click', () => { if (S.mode !== 'split') enter(); }); $('#full').textContent = 'Play'; $('#reset').textContent = 'Restart'; $('.tools').before($('#full')); }
 engine.addEventListener('state', () => { $('#pause').textContent = engine.running ? 'Pause' : 'Play'; });
-engine.addEventListener('size', ({ detail: { w, h: hh } }) => { $('#screen').style.aspectRatio = hh > 224 ? '4/3' : '10/7'; $('#pick').width = w; $('#pick').height = hh; });
-engine.addEventListener('slower', () => toast('This device is a bit slow for full HD, so the picture is now drawn at half the detail.'));
+engine.addEventListener('size', ({ detail: { w, h: hh } }) => { $('#screen').style.setProperty('--ar', hh > 224 ? '4 / 3' : '10 / 7'); $('#desk').style.setProperty('--ar', hh > 224 ? '4 / 3' : '10 / 7'); $('#pick').width = w; $('#pick').height = hh; });
+engine.addEventListener('slower', () => phone || toast('This device is a bit slow for full HD, so the picture is now drawn at half the detail.'));
 engine.addEventListener('trouble', e => toast(e.detail, true));
 addEventListener('keydown', e => { if (!S.rom || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { S.auto = engine.running; engine.stop(); keepSram(); } else if (S.auto) engine.play(); });

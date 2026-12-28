@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Guide: make your own HD remaster</title>
 <meta name="description" content="Every step of remastering a Mega Drive game in your browser: explore the game, paint its characters and levels, add music, and share the result.">
+<meta name="theme-color" content="#16181b" media="(pointer: coarse)">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -32,7 +33,7 @@
       <li><a href="#share">Finish and share</a></li>
     </ol>
     <ul>
-      <li><a href="#starters">Starters</a></li>
+      <li><a href="#starters">Official sheets and starters</a></li>
       <li><a href="#safe">Keep your work safe</a></li>
       <li><a href="#help">When something goes wrong</a></li>
       <li><a href="#inside">How it works inside</a></li>
@@ -44,7 +45,7 @@
       <h2>The short version</h2>
       <ol>
         <li>Open your ROM and choose <b>Studio</b>.</li>
-        <li>Press <b>Use this starter</b> if there is one, or <b>Explore this game for me</b>.</li>
+        <li>Press <b>Use the official sheets</b> if the game has them, or <b>Explore this game for me</b>.</li>
         <li>Press <b>Go on to Paint</b> and save the first sheets.</li>
         <li>Give each sheet to an image generator with its text, or paint it yourself.</li>
         <li>Drop the results on the page and look at them in the game.</li>
@@ -54,7 +55,7 @@
       <h3>What you need</h3>
       <ul>
         <li>Your own copy of the game as a ROM file: <code>.bin</code>, <code>.md</code>, <code>.gen</code>, <code>.smd</code>, or one of those in a <code>.zip</code>.</li>
-        <li>A computer with a recent browser. A phone works too, but exploring takes longer and painting is easier on a big screen.</li>
+        <li>A computer with a recent browser. Phones can play every game and remaster, but the Studio needs a computer.</li>
         <li>An image generator such as Nano Banana, or any drawing app.</li>
       </ul>
       <p>Want to try it without a ROM? Press <b>Play the demo</b> on the <a href="./">front page</a>. The free game Dragon's Castle comes with the site, and every step below works with it.</p>
@@ -73,15 +74,16 @@
       <p>A cartridge has no list of its characters and levels. They have to be seen on the screen once. There are three ways to do that, and you can mix them.</p>
       <div class="beside">
         <div>
-          <h3>Use a starter</h3>
-          <p>If somebody went through this game before you, Explore says <b>Ready to paint</b>. Press the button, wait about a minute, and skip the rest of this step. <a href="#starters">More about starters</a></p>
+          <h3>Use the official sheets</h3>
+          <p>If somebody shared this game before you, Explore says <b>Ready to paint</b>. Press the button, wait about a minute, and skip the rest of this step. <a href="#starters">More about official sheets</a></p>
           <h3>Let the Studio explore</h3>
-          <p><b>Explore this game for me</b> plays the game in the background, many times faster than a person could. It tries things out, goes back when it gets stuck, looks for the energy counter so that it can't lose, and looks for a way into the other levels. It stops when nothing new turns up for a while.</p>
-          <p>It does best in games that scroll along or let you wander. Puzzles, passwords and long menus are hard for it.</p>
+          <p><b>Explore this game for me</b> plays the game in the background, many times faster than a person could. It tries things out, goes back when it gets stuck, looks for the energy counter so that it can't lose, and looks for a way into the other levels.</p>
+          <p>It does this in rounds. A round takes a few minutes and does exactly the same for everybody, so <b>everyone with the same ROM gets the same sheets</b>. That's also why a round has to finish: if you stop one, what it found so far isn't kept. Want more? Do another round. It adds sheets and leaves the ones you have as they are.</p>
+          <p>Exploring does best in games that scroll along or let you wander. Puzzles, passwords and long menus are hard for it.</p>
           <h3>Play yourself</h3>
-          <p>Everything that comes by while you play is collected. Get past a part the Studio can't solve, then press <b>Explore more</b>: it goes on from where you have been.</p>
+          <p>Everything that comes by while you play is collected too. Things that aren't on the shared sheets get <b>extra sheets</b> of their own. To have the Studio go on from a part it couldn't reach, play up to there and press <b>Explore from where I played</b>.</p>
         </div>
-        <figure><img src="img/guide-explore.webp" width="600" height="1191" loading="lazy" alt="The Explore step with a small live picture and bars for graphics and animations"><figcaption>The small picture shows what it is trying right now.</figcaption></figure>
+        <figure><img src="img/guide-explore.webp" width="600" height="1178" loading="lazy" alt="The Explore step with a small live picture and bars for graphics and animations"><figcaption>The small picture shows what it is trying right now.</figcaption></figure>
       </div>
       <h3>What the bars mean</h3>
       <dl>
@@ -89,7 +91,7 @@
         <div><dt>Levels</dt><dd>How many levels were visited. Only shown when the Studio found out how the game numbers them.</dd></div>
         <div><dt>Animations</dt><dd>How complete the movements are, in the parts that were visited.</dd></div>
       </dl>
-      <p>These are estimates. Don't wait for 100%: start painting, and explore more later. New finds go on new sheets, and what you painted stays.</p>
+      <p>These are estimates. Don't wait for 100%: start painting, and explore more later. Sheets never change once you have them, and new finds go on new ones.</p>
       <p>When you have enough, press <b>Go on to Paint</b>. The Studio sorts everything out: it groups animations, joins the screens of a level into one map, and removes doubles.</p>
     </section>
 
@@ -102,13 +104,16 @@
       <ol>
         <li>Press <b>Save these sheets</b>. You get a zip with the sheets, and <code>PROMPTS.txt</code> with the words to paste for each kind of sheet.</li>
         <li>Give the generator one sheet and the text for its kind. The text asks it to keep every shape in place, which is what matters most.</li>
-        <li>Save the result. Any size and any file name is fine, as long as the picture is square.</li>
-        <li>Drop your results on the page, one by one or all together. The Studio recognises each sheet, cuts it up and puts every piece in its place.</li>
+        <li>Save the result. Any size is fine, as long as the picture is square.</li>
+        <li>Drop your results on the page, one by one or all together. The Studio cuts up each sheet and puts every piece in its place.</li>
       </ol>
       <div class="two">
         <figure><img src="img/guide-sheet-before.webp" width="900" height="612" loading="lazy" alt="Part of a sheet with six pixel art frames of a walking witch"><figcaption>From the game</figcaption></figure>
         <figure><img src="img/guide-sheet-after.webp" width="900" height="612" loading="lazy" alt="The same six frames redrawn smoothly, in the same places"><figcaption>Redrawn, everything in the same place</figcaption></figure>
       </div>
+      <h3>What the file names mean</h3>
+      <p>A sheet has a name such as <code>sprites-01-k3x9a.png</code>. The five signs at the end are a code for what is on it. The same sheet has the same code for everybody, so people who paint the same game can divide the sheets between them.</p>
+      <p>Keep the code in the name of your painted picture if you can. Then the Studio knows at once where it belongs. Many generators choose a name of their own, and that works too: the Studio then looks at the picture. Names that start with <code>extra-</code> are sheets with your own finds.</p>
       <h3>Tips for good results</h3>
       <ul>
         <li><b>Settle the style first.</b> Work on one sheet with the hero until you like it. Then give that result along with every next sheet and ask for the same style.</li>
@@ -188,18 +193,21 @@
     </section>
 
     <section id="starters">
-      <h2>Starters: help the next person</h2>
-      <p>A starter is a small text file that lists what is in a game: every sprite, animation and level somebody found. It holds no graphics. The Studio of the next person plays the same moves on their own ROM and takes the pictures from there.</p>
-      <h3>Use one</h3>
-      <p>Starters from the list are offered under <b>Explore</b>. If you got one as a file, open your game and drop the file on the page, or use <b>Open a starter file</b>. It adds to what you have and leaves your painted art alone.</p>
-      <h3>Make one</h3>
+      <h2>Official sheets and starters</h2>
+      <p>The first person who shares a game decides its official sheets. From then on, everybody who paints that game works with the same ones. Sheets are only ever added, and never changed, so a sheet you saved today still fits next year.</p>
+      <p>The file that makes this work is called a starter. It lists what is in a game as text: every sprite, animation and level, and which sheet it is on. It holds no graphics. Your Studio plays the same moves on your own ROM and takes the pictures from there.</p>
+      <h3>Share a game that has no official sheets yet</h3>
       <ol>
-        <li>Explore the game, or play it. Start the game fresh: what you play after loading a saved game can't be repeated by others, so it is left out.</li>
-        <li>Press <b>Go on to Paint</b>, so that everything is sorted out.</li>
+        <li>Explore the game, for a few rounds if you like. Play the parts that are still missing. Start the game fresh for that: what you play after loading a saved game can't be repeated by others, so it is left out.</li>
         <li>Under <b>Finish</b>, add your name and press <b>Save starter</b>.</li>
-        <li>Send the file to a friend, or press <b>Add it on GitHub</b> to offer it to everyone.</li>
+        <li>Press <b>Add it on GitHub</b> to offer it to everyone, or send the file to a friend.</li>
       </ol>
-      <p>A game can have starters from several people. The Studio combines them, so it helps even if you only found one level.</p>
+      <p>Take a little time for this, because your sheets become the ones that everybody uses.</p>
+      <h3>Add to a game that has them</h3>
+      <p>Load the official sheets first, then play or explore to find more. Your finds go on extra sheets. Under <b>Finish</b>, <b>Save starter</b> writes a new list in which they come after the official ones. A check on GitHub makes sure that nothing that was there before has changed.</p>
+      <h3>When there are new official sheets</h3>
+      <p>Explore tells you, and adds them with one press. Your painted art stays in place, also if you started with sheets of your own.</p>
+      <p>If you got a starter as a file, open your game and drop the file on the page, or use <b>Open a starter file</b>.</p>
     </section>
 
     <section id="safe">
@@ -210,9 +218,9 @@
 
     <section id="help">
       <h2>When something goes wrong</h2>
-      <details><summary>Exploring stays in the menu or stops early</summary><p>Play the first minute yourself: go through the menus, start the game, and pass whatever is in the way. Then press <b>Explore more</b>.</p></details>
+      <details><summary>Exploring stays in the menu</summary><p>Do a second round, which tries other things. If that doesn't help, play the first minute yourself: go through the menus, start the game, and pass whatever is in the way. Then press <b>Explore from where I played</b>.</p></details>
       <details><summary>A character is missing</summary><p>It hasn't been on the screen yet. Play to where it appears with the Studio open, then choose <b>Paint</b> once more.</p></details>
-      <details><summary>A painted sheet isn't recognised</summary><p>This happens when it isn't square, when the figures moved too far, or when two sheets look almost the same. Use <b>Open painted</b> on the sheet it belongs to.</p></details>
+      <details><summary>A painted sheet isn't recognised</summary><p>With its code in the file name, this only happens when the sheet isn't in your project: it may belong to another version of the game, to a starter you haven't opened, or to a later round of exploring. Without the code, it happens when the picture isn't square, when the figures moved too far, or when two sheets look almost the same. Use <b>Open painted</b> on the sheet it belongs to.</p></details>
       <details><summary>There is a pink edge around the art</summary><p>The magenta background wasn't flat. Ask the generator for a plain background without shadows, or clean the edge in a drawing app.</p></details>
       <details><summary>Something in the game keeps its old look</summary><p>That piece isn't painted. Pause the game and click it to see which one it is. Text and small animated bits are under <b>Loose tiles</b>.</p></details>
       <details><summary>A remaster doesn't fit my game</summary><p>Games came out in several versions. The front page names the one you need. With another version, part of the art often still works.</p></details>

@@ -33,8 +33,8 @@ const jobs = {
   reset() { cheat = null; core.reset(); fresh({ state: core.save() }); }, mute({ mask }) { core.mute(mask); },
   save() { return core.save(); }, load({ state }) { cheat = null; const r = core.load(state); fresh({ state }); return r; },
   sram() { return core.sram(); }, setSram({ data }) { core.setSram(data); if (tape && !tape.pieces[0].pads.length) fresh({ sram: data }); else fresh({ state: core.save() }); },
-  // what was played since the last time
-  tape() { if (!tape) return []; const l = tape.pieces.filter(p => p.pads.length); tape = { pieces: [{ begin: undefined, pads: [], set: [] }] }; return l; },
+  // What was played since the last time. anew: whoever asks doesn't know what came before that.
+  tape({ anew }) { if (!tape) return []; if (anew && tape.pieces[0].begin === undefined) { fresh({ state: core.save() }); return []; } const l = tape.pieces.filter(p => p.pads.length); tape = { pieces: [{ begin: undefined, pads: [], set: [] }] }; return l; },
   // replays a starter only to collect the pictures that it names
   async harvest({ recs, want, id }) {
     const keep = core.save(), h = new Harvest(want), at = recs.map(r => new Set(r.look)), map = new RomMap(rom, { index: false }); let buf, n = 0; busy = true;

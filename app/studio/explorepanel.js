@@ -1,55 +1,67 @@
-// The first step of the Studio: finding out what is in a game. By exploring it, by playing, or by taking over what
-// others found.
+// The first step of the Studio: finding out what is in a game. By taking over the official list, by exploring it in
+// rounds that are the same for everybody, or by playing.
 import { h, toast, guard, pickFile } from '../dom.js';
 import * as P from './project.js';
-import { planPages } from './pages.js';
-import { wanted, recordings, openStarter, knownFrom, mergeKnown, joinSegs } from './starter.js';
+import { planPages, rebuild } from './pages.js';
+import { wanted, recordings, openStarter, mergeKnown, joinSegs, revision } from './starter.js';
 import { checkStarter } from '../hd/pack.js';
 import { version } from '../library.js';
-import { Finder, browserHelper } from './finder.js';
+import { Finder, browserHelper, ROUNDS } from './finder.js';
 import { path } from './tree.js';
 
-const DOING = { play: 'Playing and trying things out.', life: 'Looking for the energy counter, so that it can\'t lose.', levels: 'Looking for a way into the other levels.' };
+const DOING = { play: 'Playing and trying things out.', life: 'Looking for the energy counter, so that it can\'t lose.', levels: 'Looking for a way into the other levels.', both: 'Looking for the energy counter and for a way into the other levels.' };
 export const percent = v => Math.max(v > 0 ? 1 : 0, Math.floor(v * 100 + 1e-6)) + '%';
 
 export const Exploring = {
-  async lead() {
-    this.wasm ??= await (await fetch(new URL('../core.wasm', import.meta.url))).arrayBuffer(); if (this.leader) return this.leader; const cores = navigator.hardwareConcurrency || 2, small = matchMedia('(pointer: coarse)').matches || (navigator.deviceMemory || 8) < 4;
-    const f = this.leader = new Finder({ make: browserHelper, wasm: this.wasm, rom: this.rom, helpers: small ? 1 : Math.max(1, Math.min(4, cores - 2)), found: this.p.known ? { known: this.p.known, segs: this.p.segs } : null });
+  async make(found, helpers) {
+    this.wasm ??= await (await fetch(new URL('../core.wasm', import.meta.url))).arrayBuffer(); const f = new Finder({ make: browserHelper, wasm: this.wasm, rom: this.rom, helpers, plan: this.plan /* only set by the tests */, found: found?.known ? { known: found.known, segs: found.segs } : null });
     f.addEventListener('change', () => { if (this.on && this.step === 'explore' && !this.busy) this.bars(); });
-    f.addEventListener('picture', e => { const c = this.root.querySelector('#look'); if (!c || !f.running) return; const { w, h, px } = e.detail; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } c.hidden = false; c.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0); });
+    f.addEventListener('picture', e => { const c = this.root.querySelector('#look'); if (!c || !(f.running || f === this.leader)) return; const { w, h, px } = e.detail; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } c.hidden = false; c.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0); });
     f.addEventListener('progress', e => this.work(e.detail)); return f;
   },
-  leave() { this.leader?.close(); this.leader = null; },
+  // goes along with what is played
+  async lead() { return this.leader ??= await this.make(this.p, 1); },
+  leave() { this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; },
   work(v) { const m = this.root.querySelector('#work-bar'); if (m) m.style.width = v * 100 + '%'; },
   // Whatever is played counts, from the moment the game started.
-  async collectPlay() { if (this.busy || this.reading || !this.e.loaded) return; this.reading = true; try { const l = await this.e.call('tape'); if (l.length) await (await this.lead()).follow(l); } finally { this.reading = false; } },
-  async explore() { await this.e.stop(); await this.collectPlay(); const f = await this.lead(), run = f.explore(); this.draw(); await run; if (this.leader !== f || this.busy) return; this.draw(); const n = f.status().fresh; toast(n ? `Found ${n.toLocaleString('en')} new pictures and pieces.` : 'Nothing new this time. Play a part yourself that it can\'t get to, and explore from there.'); },
-  // Sorts out everything that was found and plans the sheets.
-  async gather() {
-    const f = this.leader; if (!f || this.busy) return; await this.collectPlay(); await f.stop(); if (!f.news) return;
-    this.busy = 'Sorting out what was found: characters, animations and levels.'; this.draw();
+  async collectPlay() { if (this.busy || this.run || this.reading || !this.e.loaded) return; this.reading = true; try { const l = await this.e.call('tape', { anew: !this.leader?.followed }); if (l.length) { this.p.like = [...this.p.like || [], ...l.flatMap(q => [...q.pads])].slice(-20000); await (await this.lead()).follow(l); } } finally { this.reading = false; } },
+  // The list of sheets for this game that everybody uses, when there is one and this project doesn't have it, or has
+  // an older version of it.
+  official() { const s = this.starters?.()[0]; return s && this.p.set?.rev !== s.rev ? s : null; },
+  // Rounds add to the set as long as the set comes from rounds. After that, exploring only gives extra sheets.
+  fixed() { const { set } = this.p; return !set || (set.kind === 'rounds' && set.engine === ROUNDS); },
+  // mine: go on from what was played, instead of doing the next round
+  async explore(mine = !this.fixed()) {
+    await this.e.stop(); await this.collectPlay(); await this.gather(); const p = this.p, base = mine ? p : p.set, cores = navigator.hardwareConcurrency || 2, run = this.run = await this.make(base, Math.max(1, cores - 1)); this.draw();
     try {
-      const r = await f.collect(); if (!r || this.leader !== f) return; const p = this.p; p.segs = r.segs; p.known = r.known; const a = P.mergeScan(p, r.scan); planPages(p); this.changed(true);
-      toast(a.frames + a.scenes + a.tiles ? `Added ${a.frames} pictures in ${a.objects} objects, ${a.scenes} backgrounds and ${a.tiles} loose tiles.` : 'Nothing new was in there.');
+      const ok = await run.round(mine ? p.tries = (p.tries || 0) + 1 : (p.set?.rounds || 0) + 1, { like: mine ? p.like : undefined }); if (!ok || this.run !== run) return; this.busy = 'Sorting out what was found: characters, animations and levels.'; this.draw();
+      const r = await run.collect(base?.scenes); if (!r || this.run !== run) return; const count = () => mine ? p.pages?.filter(g => !g.spare).length || 0 : p.set?.pages.length || 0, had = count(), fresh = run.status().fresh; run.close(); this.run = null;
+      if (mine) { p.segs = r.segs; p.known = mergeKnown(r.known, p.known); P.mergeScan(p, r.scan); planPages(p, 'extra-'); this.leader?.learn(p.known); } else await this.adopt(Object.assign(P.growSet(p.set, r, planPages), { engine: ROUNDS }));
+      const n = count() - had; this.changed(true); toast(n > 0 ? `${n} ${mine ? 'extra' : had ? 'more' : ''} sheets are ready to paint.`.replace('  ', ' ') : fresh > 0 ? 'Only a few small things were new this time.' : 'Nothing new this time. Play a part yourself that it can\'t get to, and explore from there.');
+    } finally { if (this.run === run || !this.run) { run.close(); this.run = null; this.busy = null; this.draw(); } }
+  },
+  // Puts the project on a new or larger set.
+  async adopt(set) { const p = this.p, { segs, known } = p; await rebuild(p, set); p.segs = joinSegs([set.segs, segs]); p.known = mergeKnown(set.known, known); this.leader?.learn(p.known); this.sel = null; },
+  // Sorts out what was played and plans extra sheets for it.
+  async gather() {
+    const f = this.leader; if (!f?.news || this.busy) return; await this.collectPlay(); this.busy = 'Sorting out what came by while you played.'; this.draw();
+    try {
+      const r = await f.collect(this.p.scenes); if (!r || this.leader !== f) return; const p = this.p; p.segs = joinSegs([p.segs, r.segs]); p.known = mergeKnown(r.known, p.known); const a = P.mergeScan(p, r.scan); planPages(p, 'extra-'); this.changed(true);
+      if (a.frames + a.scenes + a.tiles) toast(`Added ${a.frames} pictures, ${a.scenes} backgrounds and ${a.tiles} loose tiles from what you played.`);
     } finally { this.busy = null; }
   },
-  async openStarters(files) { const l = []; for (const f of files) { let j; try { j = JSON.parse(await f.text()); } catch { throw new Error(`${f.name} is not a starter.`); } l.push({ json: j }); } await this.useStarters(l); },
-  // Others already went through this game: take over what they found, with the pictures from this ROM. Things that
-  // are in the project already stay as they are. list: starters from the site (url) or from a file (json).
-  async useStarters(list) {
-    if (this.busy) throw new Error('The Studio is still busy. Try again in a moment.');
-    const all = []; for (const s of list) {
-      let j = s.json; if (!j) { const r = await fetch(s.url, { cache: 'no-cache' }); if (!r.ok) throw new Error('The starter could not be downloaded. Try again later.'); j = await r.json(); }
-      const bad = checkStarter(j); if (bad.length) throw new Error(/not a starter/.test(bad[0]) ? 'This file is not a starter.' : `This starter can't be used: ${bad[0]}.`); if (!j.roms.some(r => r.sha256 === this.p.rom.sha256)) throw new Error(j.game === this.p.rom.title || !j.roms[0] ? `This starter is for another version of ${j.game}: ${j.roms.map(r => version(r.label)).join(', or ')}.` : `This starter is for ${j.game}, ${j.roms.map(r => version(r.label)).join(', or ')}. Open that game first.`); all.push(j);
-    }
-    await this.e.stop(); if (this.leader) await this.gather(); this.leave(); this.step = 'explore'; this.busy = 'Replaying the game to collect its pictures from your ROM. This happens once.'; this.draw();
+  async readStarter(s) { if (!s.json) { const r = await fetch(s.url, { cache: 'no-cache' }); if (!r.ok) throw new Error('The list of sheets could not be downloaded. Try again later.'); s.json = await r.json(); } return s.json; },
+  async openStarter(file) { let json; try { json = JSON.parse(await file.text()); } catch { throw new Error(`${file.name} is not a starter.`); } await this.useStarter({ json }); },
+  // Someone already went through this game: take over the list, with the pictures from this ROM. Painted art stays.
+  // s: a starter from the site (url) or from a file (json).
+  async useStarter(s) {
+    if (this.busy) throw new Error('The Studio is still busy. Try again in a moment.'); const j = await this.readStarter(s), bad = checkStarter(j);
+    if (bad.length) throw new Error(/not a starter/.test(bad[0]) ? 'This file is not a starter.' : `This starter can't be used: ${bad[0]}.`); if (!j.roms.some(r => r.sha256 === this.p.rom.sha256)) throw new Error(j.game === this.p.rom.title ? `This starter is for another version of ${j.game}: ${j.roms.map(r => version(r.label)).join(', or ')}.` : `This starter is for ${j.game}, ${j.roms.map(r => version(r.label)).join(', or ')}. Open that game first.`);
+    if (this.p.set?.kind === 'starter' && this.p.set.pages.length > j.sheets.length && confirm('This starter is older than the one you have. Keep yours?')) return;
+    await this.e.stop(); await this.collectPlay(); await this.gather(); this.step = 'explore'; this.busy = 'Replaying the game to collect its pictures from your ROM. This happens once.'; this.draw();
     try {
-      const old = this.p, mine = old.objects.length || old.scenes.length, begun = old.objects.some(P.doneFrames) || old.scenes.some(x => x.image) || old.tiles.some(t => t.blob) || old.pages?.some(g => g.saved || g.done), got = []; for (const j of all) got.push([j, await this.e.call('harvest', { recs: recordings(j), want: wanted(j) }, [], v => this.work(v))]);
-      let p = begun ? old : null, n = 0; const segs = begun ? [old.segs] : []; // without any work done yet, the sheets of the starter are the ones to go by
-      for (const [j, g] of got) { const q = openStarter(P.newProject(this.p.rom), j, g), k = knownFrom(j, g, this.rom); if (p) { const a = P.mergeScan(p, { ...q, screens: 1 }), m = a.frames + a.scenes + a.tiles; n += m; if (m) segs.push(q.segs); p.known = mergeKnown(p.known, k); } else { p = q; p.known = k; segs.push(q.segs); } }
-      if (!begun) { p.meta = old.meta; p.music = old.music; if (mine) { const a = P.mergeScan(p, { ...old, screens: 1 }); if (a.frames + a.scenes + a.tiles) segs.push(old.segs); if (old.known) p.known = mergeKnown(p.known, old.known); } } p.segs = joinSegs(segs); p.used = [...new Set([...this.p.used || [], ...list.map(s => s.id).filter(Boolean)])]; if (segs.length > 1 || !p.pages) planPages(p); this.p = p; this.sel = null; this.step = 'sheets'; this.changed(true);
-      toast(begun ? (n ? `Added ${n} pictures and pieces you didn't have yet.` : 'You had everything in this starter already.') : `Ready: ${p.objects.length} objects, ${p.scenes.length} backgrounds and ${p.pages.length} sheets.`);
+      const p = this.p, had = p.pages?.filter(g => !g.spare).length, got = await this.e.call('harvest', { recs: recordings(j), want: wanted(j) }, [], v => this.work(v)); await this.adopt(openStarter(j, got, this.rom)); this.step = 'sheets'; this.changed(true); const all = p.pages.filter(g => !g.spare).length;
+      toast(!had ? `Ready: ${all} sheets to paint.` : `You now have the ${p.set.pages.length} official sheets${all > p.set.pages.length ? ` and ${all - p.set.pages.length} extra ones of your own` : ''}. Your painted art is still in place.`);
     } finally { this.busy = null; this.draw(); }
   },
   // The moment in the game where a frame is on the screen, and going there.
@@ -58,17 +70,18 @@ export const Exploring = {
 
   explorePanel() {
     if (this.busy) return [h('h2', {}, 'One moment'), h('div', { class: 'meter' }, h('i', { id: 'work-bar', style: 'width:0' })), h('p', { role: 'status' }, this.busy)];
-    const p = this.p, f = this.leader, run = !!f?.running, mine = p.objects.length || p.scenes.length, ready = run ? [] : (this.starters?.() || []).filter(s => !p.used?.includes(s.id)), again = p.known || f?.began; setTimeout(() => this.bars());
-    const box = !ready.length ? null : mine ? h('div', { class: 'ready' }, h('p', {}, `${ready.length === 1 ? 'Someone' : ready.length + ' people'} shared what they found in this game. Add it to yours: nothing you have is changed.`), h('button', { onclick: guard(() => this.useStarters(ready)) }, 'Add what others found'))
-      : h('div', { class: 'ready' }, h('h2', {}, 'Ready to paint'), h('p', {}, `${ready[0].about || 'Someone already went through this game and listed what is in it.'} The pictures come from your own ROM.`), h('button', { class: 'main', onclick: guard(() => this.useStarters(ready)) }, ready.length > 1 ? `Use what ${ready.length} people found` : 'Use this starter'));
-    return [mine ? null : box,
-      h('h2', {}, run ? 'Exploring the game' : 'Find what\'s in the game'), h('p', {}, run ? 'It tries thousands of moves, goes back whenever it gets stuck, and keeps everything it finds. It stops by itself.' : 'The Studio can explore the game for you. Or just play: everything that comes by is collected.'),
-      h('div', { class: 'row' }, run ? h('button', { class: 'main', onclick: guard(() => { f.stop(); }) }, 'Stop exploring') : h('button', { class: ready.length ? '' : 'main', onclick: guard(() => this.explore()) }, again ? 'Explore more' : 'Explore this game for me'), h('button', { id: 'onward', hidden: true, onclick: guard(() => this.go('sheets')) }, 'Go on to Paint')),
-      h('canvas', { id: 'look', width: 160, height: 112, hidden: true, 'aria-hidden': 'true' }), h('div', { id: 'found' }), mine ? box : null,
-      run ? null : h('div', { class: 'row links' }, h('button', { class: 'link', onclick: guard(async () => { const f = await pickFile('.json', true); if (f.length) await this.openStarters(f); }) }, 'Open a starter file'), h('a', { href: 'guide.html#explore', target: '_blank', rel: 'noopener' }, 'How exploring works'))];
+    const p = this.p, { run } = this, off = run ? null : this.official(), had = p.set?.kind === 'starter', { rounds } = p.set || {}; setTimeout(() => this.bars());
+    if (run) return [h('h2', {}, 'Exploring the game'), h('div', { class: 'meter' }, h('i', { id: 'round-bar', style: `width:${run.progress * 100}%` })), h('p', {}, 'It tries thousands of moves, goes back whenever it gets stuck, and keeps everything it finds. A round takes a few minutes and has to finish: that way everybody with this game gets the same sheets.'),
+      h('div', { class: 'row' }, h('button', { onclick: () => { if (confirm('Stop this round? What it found so far is not kept. Everything from before stays.')) { this.run?.close(); this.run = null; this.draw(); } } }, 'Stop this round')), h('canvas', { id: 'look', width: 160, height: 112, hidden: true, 'aria-hidden': 'true' }), h('div', { id: 'found' })];
+    const play = p.like?.length > 900 || this.leader?.news, own = this.fixed() && p.set && play;
+    return [off ? h('div', { class: 'ready' }, h('h2', {}, had ? 'New sheets for this game' : 'Ready to paint'), h('p', {}, had ? 'More of this game was found since. Your sheets stay as they are, and the new ones come after them.' : `${off.about || 'Someone already went through this game and listed what is in it.'} Everybody who paints this game uses the same ${off.sheets} sheets. The pictures come from your own ROM.${p.pages ? ' Your painted art stays.' : ''}`), h('button', { class: 'main', onclick: guard(() => this.useStarter(off)) }, had ? 'Add the new sheets' : `Use the ${off.sheets} official sheets`)) : null,
+      h('h2', {}, 'Find what\'s in the game'), h('p', {}, off ? 'Anything else you come across while you play is collected as well, and gets extra sheets.' : had ? 'You have the official sheets. Play or explore to find more: that gets extra sheets.' : 'The Studio can explore the game for you, always in the same way, so everybody with this game gets the same sheets. Whatever you play yourself is collected as well, and gets extra sheets.'),
+      h('div', { class: 'row' }, off ? null : h('button', { class: p.set ? '' : 'main', onclick: guard(() => this.explore()) }, !p.set ? 'Explore this game for me' : had ? 'Explore more' : `Explore more, round ${rounds + 1}`), own ? h('button', { onclick: guard(() => this.explore(true)) }, 'Explore from where I played') : null, h('button', { id: 'onward', class: p.set ? 'main' : '', hidden: true, onclick: guard(() => this.go('sheets')) }, 'Go on to Paint')),
+      h('canvas', { id: 'look', width: 160, height: 112, hidden: true, 'aria-hidden': 'true' }), h('div', { id: 'found' }),
+      h('div', { class: 'row links' }, h('button', { class: 'link', onclick: guard(async () => { const [f] = await pickFile('.json'); if (f) await this.openStarter(f); }) }, 'Open a starter file'), h('a', { href: 'guide.html#explore', target: '_blank', rel: 'noopener' }, 'How exploring works'))];
   },
   bars() {
-    const box = this.root.querySelector('#found'); if (!box) return; const f = this.leader; if (!f) { if (this.p.known) this.lead().then(() => this.bars()); return; }
+    const box = this.root.querySelector('#found'); if (!box) return; const f = this.run || this.leader, m = this.root.querySelector('#round-bar'); if (m && this.run) m.style.width = this.run.progress * 100 + '%'; if (!f) { if (this.p.known) this.lead().then(() => this.bars()).catch(e => console.error(e)); return; }
     const s = f.status(), on = this.root.querySelector('#onward'), bar = (n, v, t) => h('div', { class: 'bar' }, h('span', {}, n), h('div', { class: 'meter' }, h('i', { style: `width:${Math.min(100, v * 100)}%` })), h('strong', {}, t)); if (on) on.hidden = !s.found; if (!s.found) return box.replaceChildren(...(s.doing ? [h('p', {}, 'Starting...')] : []));
     box.replaceChildren(bar('Graphics', s.graphics, percent(s.graphics)), ...(s.levels ? [bar('Levels', s.visited / s.levels, `${s.visited} of ${s.levels}`)] : []), ...(s.moves !== null ? [bar('Animations', s.moves, percent(s.moves))] : []),
       h('p', {}, `${s.found.toLocaleString('en')} pictures and pieces${s.screens > 1 ? `, on about ${s.screens.toLocaleString('en')} screens` : ''}. ${s.doing ? DOING[s.doing] : ''}`),

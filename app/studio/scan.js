@@ -31,9 +31,17 @@ class Grid {
 }
 
 export class Scan {
-  constructor() {
+  // scenes: maps of before, that may turn out to go on further
+  constructor(scenes = []) {
     this.t = 0; this.pids = new Map(); this.info = []; this.frames = []; this.pairs = new Map(); this.solo = []; this.moves = []; this.together = new Map(); this.prevPos = new Map();
     this.grids = []; this.where = [null, null, null]; this.tiles = new Map(); this.screens = 0; this.nums = new Map(); this.keys = [0]; this.pairsAlike = new Map();
+    for (const s of scenes) {
+      const g = new Grid('ABW'.indexOf(s.plane), this); s.map.forEach((v, i) => {
+        if (v < 0) return; const h = s.tiles[v >> 2], R = Math.floor(i / s.w), C = i % s.w, k = /^0+$/.test(h) ? 0 : tileKey(parseInt(h.slice(0, 8), 16), parseInt(h.slice(8), 16) | 0), fl = v & 3, at = (x, y) => s.px[(R * 8 + y) * s.w * 8 + C * 8 + x]; let pal = 0;
+        if (k && !this.tiles.has(k)) { const px = new Uint8Array(64); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) px[y * 8 + x] = at(fl & 1 ? 7 - x : x, fl & 2 ? 7 - y : y) & 15; this.tiles.set(k, { h, pal: 0, n: 0, first: 0, pals: new Map(), px }); }
+        for (let q = 0; k && q < 64 && !pal; q++) pal = at(q & 7, q >> 3); g.put(R, C, { k, fl, pal: (pal >> 4) & 3 }, 0); const e = g.cells.get(Grid.n(R, C)); e.n = 50;
+      }); g.seeded = g.cells.size; this.grids.push(g);
+    }
   }
   num(k) { let n = this.nums.get(k); if (n === undefined) { n = this.keys.length; this.nums.set(k, n); this.keys.push(k); } return n; }
   tile(id) { return id ? this.tiles.get(this.keys[id >> 2]) : null; }
@@ -43,8 +51,8 @@ export class Scan {
     if (r === undefined) { const x = this.tile(a)?.px, y = this.tile(b)?.px; r = fewDots(i => (x ? x[i] : 0) !== (y ? y[i] : 0)); this.pairsAlike.set(k, r); } return r;
   }
 
-  // The next picture has nothing to do with the last one.
-  cut() { this.t++; this.frames.push(null); this.where = [null, null, null]; this.prevPos = new Map(); }
+  // The next picture goes on from another moment. where: what this.where was then
+  cut(where) { this.t++; this.frames.push(null); this.where = where ? [...where] : [null, null, null]; this.prevPos = new Map(); }
 
   add(c) {
     const t = this.t++; if (!c.usable || !c.nsnap) { this.frames.push(null); return; }
@@ -89,7 +97,7 @@ export class Scan {
     for (const b of list) for (const q of b.row) {
       if (!q.k) continue; let e = this.tiles.get(q.k);
       if (!e) { const o = (line[b.y * 16 + 1] * 0x800 + q.t) * 2; e = { h: hex(c.hash[o]) + hex(c.hash[o + 1]), pal: q.pal, n: 0, first: this.t - 1, pals: new Map(), px: new Uint8Array(64) }; for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) e.px[y * 8 + x] = c.pixel(line[b.y * 16 + 1], q.t, x, y); this.tiles.set(q.k, e); }
-      e.n++; e.pals.set(pal, (e.pals.get(pal) || 0) + 1);
+      if (!e.n) { e.first = this.t - 1; e.pal = q.pal; } e.n++; e.pals.set(pal, (e.pals.get(pal) || 0) + 1);
     }
     if (list.solid < 24) { this.where[p] = null; return; }
     let w = this.where[p], f = null;
@@ -118,7 +126,7 @@ export class Scan {
             const n = Grid.n(e.R + dR, e.C + dC), o = a.cells.get(n); if (!o) { a.cells.set(n, { ...e, R: e.R + dR, C: e.C + dC }); if (e.id) push(a.pos, e.id, [e.R + dR, e.C + dC]); continue; }
             if (!o.ids && !e.ids && o.id === e.id) { o.n += e.n; continue; } o.ids ??= new Map([[o.id, [o.n + o.other, o.pal]]]); for (const [id, [m, pal]] of e.ids || [[e.id, [e.n, e.pal]]]) { const i = o.ids.get(id); if (i) i[0] += m; else o.ids.set(id, [m, pal]); } (o.logs ??= [o.log]).push(...(e.logs || [e.log]));
           }
-          a.frames += b.frames; a.weight += b.weight; for (const [q, n] of b.pals) a.pals.set(q, (a.pals.get(q) || 0) + n); gs.splice(j, 1); again = true; break;
+          if (b.seeded && !a.seeded) a.seeded = b.seeded; a.frames += b.frames; a.weight += b.weight; for (const [q, n] of b.pals) a.pals.set(q, (a.pals.get(q) || 0) + n); gs.splice(j, 1); again = true; break;
         }
       } }
     gs.forEach(g => g.settle()); this.grids = gs;
@@ -148,7 +156,7 @@ export class Scan {
         const pk = f.pal * 4 + ps[0].pal; m.pals.set(pk, (m.pals.get(pk) || 0) + 1);
         now.push({ m, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, since: t });
       }
-      const take = (test, dist, link) => { for (const a of now) { if (a.done) continue; let best = null, d = dist; for (const b of prev) { if (b.done || !test(a, b)) continue; const e = Math.hypot(a.cx - b.cx, a.cy - b.cy); if (e < d) { d = e; best = b; } } if (best) { best.done = a.done = true; link(a, best); } } };
+      const take = (test, dist, link) => { for (const a of now) { if (a.done) continue; let best = null, d = dist * dist; for (const b of prev) { if (b.done || !test(a, b)) continue; const x = a.cx - b.cx, y = a.cy - b.cy, e = x * x + y * y; if (e < d) { d = e; best = b; } } if (best) { best.done = a.done = true; link(a, best); } } };
       take((a, b) => a.m === b.m, 32, (a, b) => { a.since = b.since; });
       take((a, b) => { const r = (a.m.W * a.m.H) / (b.m.W * b.m.H); return r > 0.3 && r < 3.4 && a.m.ps[0].pal === b.m.ps[0].pal; }, 14, (a, b) => { b.m.runs.push(t - b.since); b.m.next.set(a.m, (b.m.next.get(a.m) || 0) + 1); });
       for (const b of prev) if (!b.done) b.m.runs.push(t - b.since);
@@ -172,13 +180,13 @@ export class Scan {
 
     this.join();
     // a tile is animated when most of the places it appears in keep changing
-    const total = new Map(), moving = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1), changes = e => e.other > e.n * 0.08, tiles = [...this.tiles.entries()], hashOf = id => this.tile(id).h;
+    const total = new Map(), moving = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1), changes = e => e.other > e.n * 0.08, tiles = [...this.tiles.entries()].filter(([, e]) => e.n), hashOf = id => this.tile(id).h;
     for (const g of this.grids) for (const e of g.cells.values()) if (e.id) { bump(total, e.id >> 2); if (changes(e)) for (const id of e.ids.keys()) if (id && !this.alike(id, e.id)) { if (id >> 2 !== e.id >> 2) { bump(total, id >> 2); bump(moving, id >> 2); } } if (changes(e)) bump(moving, e.id >> 2); }
     const animated = k => (moving.get(k) || 0) >= (total.get(k) || 1) * 0.5;
     const sometimes = k => (moving.get(k) || 0) >= Math.max(2, total.get(k) * 0.1); // needed as a loose tile even if a background has it too
     const used = new Set(), usedPx = [], scenes = [], blocks = new Map();
     for (const g of this.grids.sort((a, b) => b.weight - a.weight)) {
-      const cells = [...g.cells.values()], solid = cells.filter(e => e.id && !this.alike(e.id, 0)).length; if (g.frames < 8 || solid < 30) continue;
+      const cells = [...g.cells.values()], solid = cells.filter(e => e.id && !this.alike(e.id, 0)).length; if (g.seeded && g.cells.size < g.seeded + 30) { for (const e of cells) if (e.id) used.add(this.tile(e.id).h); continue; } if (g.frames < 8 || solid < 30) continue;
       const R0 = Math.min(...cells.map(e => e.R)), C0 = Math.min(...cells.map(e => e.C)), h = Math.max(...cells.map(e => e.R)) - R0 + 1, w = Math.max(...cells.map(e => e.C)) - C0 + 1;
       if (w > 2048 || h > 2048) continue; const pal = this.palettes[lit(g.pals, this.palettes, i => [...new Set(cells.filter(e => e.id).map(e => e.pal))].flatMap(l => Array.from({ length: 15 }, (_, v) => [l * 16 + v + 1, i])))];
       const loose = new Set(); for (const e of cells) if (changes(e) || (e.id && animated(e.id >> 2))) loose.add(e); this.blocks(g, loose, pal, blocks);
@@ -198,7 +206,7 @@ export class Scan {
       }
       if (scenes.length >= 60) break;
     }
-    const solidPx = px => px.reduce((n, v) => n + (v > 0), 0), near = new Map(); for (const [k, e] of tiles) if (used.has(e.h)) for (const f of sketch(e.px)) push(near, f, e.px); // a used tile with a few dots on it
+    const solidPx = px => px.reduce((n, v) => n + (v > 0), 0), near = new Map(); for (const e of this.tiles.values()) if (used.has(e.h)) for (const f of sketch(e.px)) push(near, f, e.px); // a used tile with a few dots on it
     const dotted = px => sketch(px).some(f => (near.get(f) || []).some(u => fewDots(i => u[i] !== px[i])));
     const drawn = new Set([...blocks.values()].flatMap(b => b.tiles)), loose = [];
     for (const [k, e] of tiles) {

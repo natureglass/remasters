@@ -21,3 +21,7 @@ The Studio (`app/studio/`) goes through everything that was played or explored (
 - If a game rewrites tile memory more than four times within one frame, that frame shows the original.
 - Shadow and highlight effects apply to HD art, but HD art can't create them.
 - HD objects ignore the console's limit on sprites per line, so they don't flicker.
+
+## Phones
+
+Devices with a touch screen as their main input get the player only, in dark colours (`@media (pointer: coarse)` in `style.css`, `phone` in `main.js`). Opening a game shows the player (`enter` in `main.js`), which covers the page by itself and so works in browsers without a full screen of their own. The controller is drawn in `index.html` and read in `input.js`. X Y Z show when the ROM's header says that it supports the pad with six buttons, or when somebody switches them on.

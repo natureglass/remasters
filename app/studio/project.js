@@ -5,32 +5,41 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from '../../vendor/fflate.js';
 
 export const MARGIN = 8, SHEET = 4096, KEY = [255, 0, 255];
 
+export const VERSION = 2; // projects of before had other names for their sheets
 export function newProject(rom) {
-  return { v: 1, rom, scale: 4, meta: { name: '', author: '', version: '1.0.0', licence: 'CC BY 4.0', style: 'Faithful', credits: '' }, objects: [], scenes: [], tiles: [], music: [], segs: [], known: null, seq: 0, seen: 0 };
+  return { v: VERSION, rom, scale: 4, meta: { name: '', author: '', version: '1.0.0', licence: 'CC BY 4.0', style: 'Faithful', credits: '' }, objects: [], scenes: [], tiles: [], blocks: [], music: [], segs: [], known: null, set: null, seq: 0, seen: 0 };
 }
 const keyOf = f => f.pieces.map(p => p.join('.')).sort().join('|');
-const sceneKey = s => { let h = s.w * 7919 + s.h; const ids = s.map.map(v => v < 0 ? -1 : s.tiles[v >> 2] + (v & 3)).join(); for (let i = 0; i < ids.length; i++) h = Math.imul(h ^ ids.charCodeAt(i), 16777619); return h >>> 0; };
+export const sceneKey = s => { let h = s.w * 7919 + s.h + 'ABW'.indexOf(s.plane) * 65537; const ids = s.map.map(v => v < 0 ? -1 : s.tiles[v >> 2] + (v & 3)).join(); for (let i = 0; i < ids.length; i++) h = Math.imul(h ^ ids.charCodeAt(i), 16777619); return h >>> 0; };
 
 const blockKey = b => b.w + 'x' + b.h + b.cells.map(c => c.join('.')).sort().join();
+// Names that follow from the content, so that the same thing has the same name in everybody's project
+const hash = s => { let a = 2166136261, b = 5381; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b, 33) + c | 0; } return (a >>> 0).toString(36).padStart(7, '0') + (b >>> 0).toString(36).padStart(7, '0'); };
+export const objectId = f => 'object-' + hash(f.key).slice(2, 10), sceneId = s => 'scene-' + hash(s.plane + s.w + JSON.stringify(s.map.map(v => v < 0 ? v : s.tiles[v >> 2] + (v & 3)))).slice(2, 10), blockId = b => 'wall-' + hash(blockKey(b)).slice(2, 10);
+// The five signs at the end of a sheet's file name: they stand for what is on the sheet, and where
+export const codeOf = g => hash(JSON.stringify([g.kind, g.size, g.items.map(it => [it.t, it.t === 'frame' ? it.key : it.id, it.x, it.y, it.s, it.r, it.c, it.W, it.H])])).slice(2, 7);
 // Adds what a scan found without touching anything the user has already named, sorted or painted.
 // A name that somebody gave, not one that was counted up
 const own = n => n && !/^(Object|Background) \d+$/.test(n) ? n : '';
-export function mergeScan(p, r) {
+// again: these are things that were counted before
+export function mergeScan(p, r, again) {
   const known = new Map(); for (const o of p.objects) for (const f of o.frames) known.set(f.key, [o, f]);
   const add = { objects: 0, frames: 0, scenes: 0, tiles: 0 };
   for (const o of r.objects) {
     const frames = o.frames.map(f => ({ ...f, key: keyOf(f), count: 1, hd: [null], loop: false }));
     const home = frames.map(f => known.get(f.key)?.[0]).find(Boolean), fresh = frames.filter(f => !known.has(f.key) && !p.removed?.includes(f.key));
-    for (const f of frames) { const k = known.get(f.key); if (k) { k[1].seen += f.seen; if (!k[1].px) Object.assign(k[1], { px: f.px, palette: f.palette }); } }
+    for (const f of frames) { const k = known.get(f.key); if (k) { if (!again) k[1].seen += f.seen; if (!k[1].px) Object.assign(k[1], { px: f.px, palette: f.palette }); } }
     if (!fresh.length) continue; add.frames += fresh.length;
-    if (home) home.frames.push(...fresh); else { p.objects.push({ id: 'object-' + ++p.seq, name: own(o.name) || 'Object ' + p.seq, frames: fresh }); add.objects++; }
+    if (home) home.frames.push(...fresh); else { p.objects.push({ id: objectId(fresh[0]), name: own(o.name) || 'Object ' + ++p.seq, frames: fresh }); add.objects++; }
   }
   const old = new Set(p.scenes.map(s => s.key));
-  p.scenes = p.scenes.filter(s => s.image || !s.px || r.scenes.every(n => n.w * n.h <= s.w * s.h || !covers(n, s)));
-  for (const s of r.scenes) { const key = sceneKey(s); if (old.has(key) || p.scenes.some(o => covers(o, s))) continue; p.seq++; p.scenes.push({ ...s, key, id: 'scene-' + p.seq, name: own(s.name) || 'Background ' + p.seq, image: null }); add.scenes++; }
+  // A map that is part of a larger one makes way for it. The sheets that were made from it still need it.
+  const shown = new Set((p.pages || []).flatMap(g => g.items.map(it => it.id))), stays = s => s.image || !s.px || r.scenes.every(n => n.w * n.h <= s.w * s.h || !covers(n, s));
+  p.archive ??= { scenes: [], blocks: [] }; p.scenes = p.scenes.filter(s => { if (stays(s)) return true; if (shown.has(s.id) && !p.archive.scenes.some(q => q.id === s.id)) p.archive.scenes.push(s); return false; });
+  for (const s of r.scenes) { const key = sceneKey(s); if (old.has(key) || p.scenes.some(o => covers(o, s))) continue; old.add(key); p.scenes.push({ ...s, key, id: sceneId(s), name: own(s.name) || 'Background ' + ++p.seq, image: null, painted: undefined }); add.scenes++; }
   const have = new Set(p.tiles.map(t => t.h)), inScene = new Set(p.scenes.flatMap(s => s.tiles));
   for (const t of r.tiles) if (!have.has(t.h) && (t.moves || !inScene.has(t.h))) { p.tiles.push({ ...t, blob: null }); add.tiles++; }
-  p.blocks ??= []; const haveB = new Set(p.blocks.map(blockKey)); for (const b of r.blocks || []) { const k = blockKey(b); if (haveB.has(k)) continue; haveB.add(k); p.blocks.push({ ...b, id: 'wall-' + (p.wallSeq = (p.wallSeq || 0) + 1) }); }
+  p.blocks ??= []; const haveB = new Set(p.blocks.map(blockKey)); for (const b of r.blocks || []) { const k = blockKey(b); if (haveB.has(k)) continue; haveB.add(k); p.blocks.push({ ...b, id: blockId(b) }); }
   p.seen += r.screens; return add;
 }
 // true when background a already contains everything in b
@@ -39,6 +48,13 @@ function covers(a, b) {
   const id = (s, v) => v < 0 ? null : s.tiles[v >> 2] + (v & 3), blank = '0000000000000000', B = b.map.map(v => id(b, v)), A = a.map.map(v => id(a, v)), solid = B.filter(v => v && !v.startsWith(blank)).length;
   for (let y = 0; y <= a.h - b.h; y++) for (let x = 0; x <= a.w - b.w; x++) { let miss = 0, known = 0; for (let r = 0; r < b.h && miss <= solid * 0.012; r++) for (let c = 0; c < b.w; c++) { const v = B[r * b.w + c], u = A[(y + r) * a.w + x + c]; if (!v || !u) continue; if (v !== u) miss++; else if (!v.startsWith(blank)) known++; } if (miss <= solid * 0.012 && known >= solid * 0.9) return true; }
   return false;
+}
+
+// The set of sheets that everybody with this ROM has. Either what a number of exploring rounds find, or an official
+// starter. This adds one round to it. The sheets that are in it already never change.
+export function growSet(set, { scan, segs, known }, planPages) {
+  const s = set ? { ...set, objects: set.objects.map(o => ({ ...o, frames: o.frames.map(f => ({ ...f })) })), scenes: [...set.scenes], tiles: [...set.tiles], blocks: [...set.blocks], archive: { scenes: [...set.archive.scenes], blocks: [...set.archive.blocks] } } : { kind: 'rounds', rounds: 0, objects: [], scenes: [], tiles: [], blocks: [], archive: { scenes: [], blocks: [] }, pages: [], seq: 0, seen: 0 };
+  mergeScan(s, scan); planPages(s); return Object.assign(s, { segs, known, rounds: s.rounds + 1 });
 }
 
 /* pictures ---------------------------------------------------------------- */
@@ -179,15 +195,22 @@ export async function artKit(p, opt) {
   const o = await raw(f), z = {}; for (const n in o) z[n] = [o[n], { level: 0 }]; return zipSync(z);
 }
 // "sprites-03 final.png" belongs to sheet sprites-03
-export const pageOf = (p, name) => { const m = /^(sprites|walls|scenes|letters)-(\d+)/i.exec(name.trim()); return m && p.pages?.find(g => g.name === m[0].toLowerCase()); };
+// Which sheet does a file name point at? The code at the end is the same for everybody. Without it, the number has to do.
+const NAMED = /(?:extra-)?(?:sprites|walls|scenes|letters)-\d+(?:-([0-9a-z]{5})(?![0-9a-z]))?/i;
+export const codeIn = name => NAMED.exec(name)?.[1]?.toLowerCase();
+export const pageOf = (p, name) => { const m = NAMED.exec(name), code = m?.[1]?.toLowerCase(); return m ? p.pages?.find(g => code ? g.code === code : g.name === m[0].toLowerCase()) : undefined; };
+export const fileName = g => `${g.name}-${g.code}.png`;
 export async function importFiles(p, files, keyed) {
   const todo = []; for (const f of files) { if (/\.zip$/i.test(f.name)) { const z = unzipSync(new Uint8Array(await f.arrayBuffer())); for (const n in z) if (/\.(png|webp|jpe?g)$/i.test(n)) todo.push([n.split('/').pop(), new Blob([z[n]])]); } else todo.push([f.name, f]); }
-  const r = { pictures: 0, sheets: 0, unknown: [], failed: [] };
+  const r = { pictures: 0, sheets: 0, unknown: [], failed: [] }, pages = p.pages && await import('./pages.js');
   for (const [name, blob] of todo) {
-    const named = pageOf(p, name); if (named) { try { const { importPage, recognise } = await import('./pages.js'), pg = await recognise(p, blob, named); /* the picture knows better than the name */ if (!pg) { r.unknown.push(name); continue; } r.pictures += await importPage(p, pg, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
     const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''), o = p.objects.find(o => o.id === id), s = p.scenes.find(s => s.id === id);
-    const pages = !o && !s && id !== 'tiles' && p.pages && await import('./pages.js'), like = pages && await pages.recognise(p, blob); if (like) { try { r.pictures += await pages.importPage(p, like, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
-    try { if (o) { const n = await importObject(o, p.scale, blob); r.pictures += n; r.sheets++; } else if (s) { await importScene(s, p.scale, blob, keyed); r.pictures++; r.sheets++; } else if (id === 'tiles') { r.pictures += await importTiles(p, blob); r.sheets++; } else r.unknown.push(name); } catch (e) { r.failed.push(name + ': ' + e.message); }
+    if (!o && !s && id !== 'tiles') {
+      // a code that nothing here has belongs to other sheets, so a lookalike would be wrong
+      const named = pageOf(p, name), code = codeIn(name), pg = pages && !(code && !named) ? await pages.recognise(p, blob, named, !!code) : null; if (!pg) { r.unknown.push({ name, code, blob }); continue; }
+      try { r.pictures += await pages.importPage(p, pg, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue;
+    }
+    try { if (o) { const n = await importObject(o, p.scale, blob); r.pictures += n; r.sheets++; } else if (s) { await importScene(s, p.scale, blob, keyed); r.pictures++; r.sheets++; } else { r.pictures += await importTiles(p, blob); r.sheets++; } } catch (e) { r.failed.push(name + ': ' + e.message); }
   }
   return r;
 }
@@ -196,12 +219,15 @@ export async function importFiles(p, files, keyed) {
 // One file with everything, to move to another computer or keep safe. It holds a save state and
 // original artwork, so it is for you, not for sharing.
 export async function saveProject(p) {
-  const blobs = [], json = JSON.stringify(p, (k, v) => v instanceof Blob ? { $blob: blobs.push(v) - 1, type: v.type } : v instanceof Uint8Array ? { $u8: blobs.push(new Blob([v])) - 1 } : v instanceof Uint16Array ? { $u16: blobs.push(new Blob([v])) - 1 } : v);
+  // the project and its set of sheets have most of their data in common, which is written once
+  const blobs = [], at = new Map(), put = v => { let i = at.get(v); if (i === undefined) at.set(v, i = blobs.push(v instanceof Blob ? v : new Blob([v])) - 1); return i; };
+  const json = JSON.stringify(p, (k, v) => v instanceof Blob ? { $blob: put(v), type: v.type } : v instanceof Uint8Array ? { $u8: put(v) } : v instanceof Uint16Array ? { $u16: put(v) } : v);
   const z = { 'project.json': strToU8(json) }; for (let i = 0; i < blobs.length; i++) z['data/' + i] = new Uint8Array(await blobs[i].arrayBuffer()); return zipSync(z, { level: 1 });
 }
 export function openProject(bytes) {
   const z = unzipSync(bytes); if (!z['project.json']) return null;
-  return JSON.parse(strFromU8(z['project.json']), (k, v) => { if (!v || typeof v !== 'object') return v; if ('$blob' in v) return new Blob([z['data/' + v.$blob]], { type: v.type }); if ('$u8' in v) return z['data/' + v.$u8].slice(); if ('$u16' in v) return new Uint16Array(z['data/' + v.$u16].slice().buffer); return v; });
+  const p = JSON.parse(strFromU8(z['project.json']), (k, v) => { if (!v || typeof v !== 'object') return v; if ('$blob' in v) return new Blob([z['data/' + v.$blob]], { type: v.type }); if ('$u8' in v) return z['data/' + v.$u8].slice(); if ('$u16' in v) return new Uint16Array(z['data/' + v.$u16].slice().buffer); return v; });
+  if (p.v !== VERSION) throw new Error('This project file was made with an older version of the Studio and can\'t be opened any more.'); return p;
 }
 // Continues from someone's finished pack (or your own, when the project file is lost).
 export async function fromPack(rom, pack) {
@@ -212,5 +238,5 @@ export async function fromPack(rom, pack) {
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
   for (const m of j.music || []) p.music.push({ name: m.name, when: m.when, mute: m.mute || [], volume: m.volume ?? 1, loop: m.loop, ext: m.file.split('.').pop(), blob: await pack.file(m.file) });
   if (j.tiles) for (const [h, x, y, c] of j.tiles.list) { const k = canvas(8 * S, 8 * S); k.getContext('2d').drawImage(await bmp(j.tiles.image), -x, -y); const cols = j.tiles.colors[c], palette = new Uint8Array(192), px = new Uint8Array(64); cols.forEach((v, i) => { if (v) { px[i] = i; for (let q = 0; q < 3; q++) palette[i * 3 + q] = parseInt(v.slice(q * 2, q * 2 + 2), 16); } }); p.tiles.push({ h, pal: 0, px, palette, blob: await toBlob(k), weight: 1 }); }
-  for (const n of [...p.objects, ...p.scenes]) p.seq = Math.max(p.seq, +(n.id.match(/\d+$/)?.[0] || 0)); return p;
+  for (const n of [...p.objects, ...p.scenes]) p.seq = Math.max(p.seq, +(/^(?:Object|Background) (\d+)$/.exec(n.name)?.[1] || 0)); return p;
 }
