@@ -37,4 +37,4 @@ A starter saves people the exploring. It lists what is in a game: every sprite a
 
 The Studio replays the recordings on the player's own ROM, looks at those frames, and takes the pictures from there. That takes about a minute on a computer and longer on a phone.
 
-A game can have several, as `starters/<game>/<name>.json` in the packs repository. The Studio combines them, so everyone can add the parts they found. Recordings that begin with a saved game are left out, because a saved state holds parts of the game. `checkStarter` in `app/hd/pack.js` refuses pictures and states.
+A game can have several, as `starters/<game>/<name>.json` in the packs repository. The Studio combines them, so everyone can add the parts they found. A starter can also be opened as a file, by dropping it on the page or with **Open a starter file**. Either way it is added to the project that is there (`useStarters` in `explorepanel.js`), and painted art stays. Recordings that begin with a saved game are left out, because a saved state holds parts of the game. `checkStarter` in `app/hd/pack.js` refuses pictures and states.

@@ -3,7 +3,7 @@ import { h, $, toast, guard, download, pickFile } from '../dom.js';
 import * as P from './project.js';
 import * as db from '../store.js';
 import { Matcher } from '../hd/matcher.js';
-import { planPages } from './pages.js';
+import { planPages, recognise } from './pages.js';
 import { makeStarter } from './starter.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
@@ -55,19 +55,21 @@ export class Studio {
 
   /* files ----------------------------------------------------------------------- */
   known(name) { if (P.pageOf(this.p, name)) return true; const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''); return id === 'tiles' || this.p.objects.some(o => o.id === id) || this.p.scenes.some(s => s.id === id); }
+  // Holds the game while there is work to do: that is many times faster.
+  async still(f) { const on = this.e.running; await this.e.stop(); try { return await f(); } finally { if (on && this.on) this.e.play(); } }
   async take(files) {
     if (files.length === 1 && /\.zip$/i.test(files[0].name)) {
       const b = new Uint8Array(await files[0].arrayBuffer()); const pr = (() => { try { return P.openProject(b); } catch { return null; } })(); if (pr) { await this.useProject(pr); return true; }
       try { await openPackZip(b); return false; } catch (e) { if (!/no pack\.json/.test(e.message)) return false; }
     }
     const audio = files.filter(f => /\.(mp3|ogg|m4a|wav)$/i.test(f.name)); if (audio.length) { audio.forEach(f => this.addMusic(f)); this.step = 'music'; this.changed(true); if (audio.length === files.length) return true; }
-    const r = await P.importFiles(this.p, files.filter(f => !audio.includes(f)), true);
+    toast(files.length > 1 ? 'Putting the sheets in their places...' : 'Putting it in its place...'); const r = await this.still(() => P.importFiles(this.p, files.filter(f => !audio.includes(f)), true));
     if (r.pictures) toast(`Added ${r.pictures} painted pictures.`); else if (r.sheets) toast('These sheets look the same as the original art, so nothing was changed.');
-    r.failed.forEach(m => toast(m, true)); if (r.unknown.length) toast(`${r.unknown[0]} doesn't look like any of the sheets. Use Open painted on the sheet it belongs to, or drop the picture on a single frame.`, true);
+    r.failed.forEach(m => toast(m, true)); if (r.unknown.length) toast(`${r.unknown[0]} doesn't look like any of the sheets in this project. If you know which one it is, use Open painted on that sheet. Or drop the picture on a single frame.`, true);
     this.changed(true); return true;
   }
   async useProject(p) { if (p.rom.sha256 !== this.p.rom.sha256) throw new Error(`This project is for ${p.rom.title}. Open that game first.`); this.leave(); this.p = p; p.segs ??= []; this.sel = null; this.step = 'sheets'; this.changed(true); toast('Project opened.'); }
-  async putPicture(f, i, file) { await P.importFrame(f, i, this.p.scale, file); this.changed(true); }
+  async putPicture(f, i, file) { if (P.pageOf(this.p, file.name)) return this.take([file]); await P.importFrame(f, i, this.p.scale, file); this.changed(true); }
 
   /* drawing ----------------------------------------------------------------------- */
   url(blob) { this.memo ??= new WeakMap(); let u = this.memo.get(blob); if (!u) { u = URL.createObjectURL(blob); this.memo.set(blob, u); } return u; }
@@ -81,8 +83,13 @@ export class Studio {
     // keep the keyboard where it was, with anything typed since
     const b = was >= 0 && step === this.step ? parts()[was] : null; if (b && b.tagName === a.tagName && b.type === a.type) { if (typed !== null && a.tagName !== 'BUTTON' && b.type !== 'checkbox' && b.tagName !== 'SELECT') b.value = typed; b.focus({ preventScroll: true }); }
   }
+  // Opens a picture for one thing. If it turns out to be one of the AI sheets, that is put in its place instead.
+  async aiSheet(f, open) {
+    if (!P.pageOf(this.p, f.name) && !(this.p.pages && await this.still(() => recognise(this.p, f)))) { await open(); return false; }
+    await this.take([f]); return true;
+  }
   sheetTools(name, make, take) {
-    return h('div', { class: 'row' }, h('button', { onclick: guard(async () => download(name, await P.toBlob(await make({ solid: this.solid })))) }, 'Save sheet to paint'), h('button', { onclick: guard(async () => { const [f] = await pickFile('image/*'); if (f) { await take(f); this.changed(true); } }) }, 'Open painted sheet'));
+    return h('div', { class: 'row' }, h('button', { onclick: guard(async () => download(name, await P.toBlob(await make({ solid: this.solid })))) }, 'Save sheet to paint'), h('button', { onclick: guard(async () => { const [f] = await pickFile('image/*'); if (f && !await this.aiSheet(f, () => take(f))) this.changed(true); }) }, 'Open painted sheet'));
   }
   solidBox() { return h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', checked: this.solid, onchange: e => { this.solid = e.target.checked; } }), ' Plain magenta background, for painting apps that lose transparency')); }
   objectsPanel() {

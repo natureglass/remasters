@@ -104,10 +104,11 @@ function alike(a, b) {
   const cor = (x, y) => { let n = 0, sx = 0, sy = 0, xx = 0, yy = 0, xy = 0; for (let i = 0; i < N * N; i++) { if (a.on[i] < 0.5 || b.on[i] < 0.5) continue; n++; sx += x[i]; sy += y[i]; xx += x[i] * x[i]; yy += y[i] * y[i]; xy += x[i] * y[i]; } const q = Math.sqrt((xx - sx * sx / n) * (yy - sy * sy / n)); return n > 20 && q > 1 ? (xy - sx * sy / n) / q : 0; };
   return (any ? both / any : 0) * 0.5 + Math.max(0, cor(a.l, b.l)) * 0.3 + Math.max(0, cor(a.u, b.u)) * 0.1 + Math.max(0, cor(a.v, b.v)) * 0.1;
 }
-export async function recognise(p, blob) {
+// named: the sheet that the file name points at. It counts when the picture looks at least a bit like it.
+export async function recognise(p, blob, named) {
   let b; try { b = await createImageBitmap(blob); } catch { return null; } const ok = Math.abs(b.width / b.height - 1) < 0.02, s = ok && sketch(b); b.close(); if (!ok) return null;
   const l = []; for (const g of p.pages || []) { let q = seenPages.get(g); if (!q) { q = sketch(drawPage(p, g, 512)); seenPages.set(g, q); await new Promise(f => setTimeout(f)); } l.push([alike(s, q), g]); } l.sort((x, y) => y[0] - x[0]);
-  return l.length && l[0][0] > 0.55 && l[0][0] - (l[1]?.[0] ?? 0) > 0.03 ? l[0][1] : null;
+  if (l.length && l[0][0] > 0.55 && l[0][0] - (l[1]?.[0] ?? 0) > 0.03) return l[0][1]; return named && l.find(q => q[1] === named)?.[0] > 0.4 ? named : null;
 }
 
 /* the way back ------------------------------------------------------------- */

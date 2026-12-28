@@ -56,6 +56,10 @@ async function keepSram() { if (!S.rom || !engine.loaded) return; const d = awai
 async function openFiles(files) {
   if (!files.length) return;
   if (S.view === 'studio' && S.rom && files.every(f => /\.(png|webp|jpe?g|zip|mp3|ogg|m4a|wav)$/i.test(f.name)) && await studio.take(files)) return;
+  const lists = files.filter(f => /\.json$/i.test(f.name)); if (lists.length) {
+    if (!S.rom) { let j; try { j = JSON.parse(await lists[0].text()); } catch { /* said below */ } throw new Error(j?.kind === 'remasters-starter' ? `This is a starter for ${j.game}. Open your own copy of the game first (${(j.roms || []).map(r => version(r.label)).join(', or ')}), then this file.` : `${lists[0].name} is not a ROM, a remaster or a starter.`); }
+    view('studio'); return studio.openStarters(lists);
+  }
   const f = files[0], bytes = new Uint8Array(await f.arrayBuffer());
   if (/\.zip$/i.test(f.name)) {
     let pack; try { pack = await openPackZip(bytes); } catch (e) { if (!/no pack\.json/.test(e.message)) throw e; }
@@ -115,10 +119,10 @@ function drawSide() {
 function view(v) {
   if (v === 'studio' && !S.rom) return toast('Open a game first, then you can remaster it.');
   const was = S.view; S.view = v; document.body.dataset.view = v; $('#welcome').hidden = $('#games').hidden = v !== 'welcome'; $('#bench').hidden = v === 'welcome'; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
-  $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio');
+  $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio'); $('#guide').target = v === 'welcome' ? '' : '_blank'; /* a game that is open stays open */
   if ((was === 'studio') !== (v === 'studio') && was !== 'welcome') guard(() => usePacks(S.stack, { quiet: true, remember: false }))(); else drawSide();
 }
-const choose = guard(async () => openFiles(await pickFile('.bin,.md,.gen,.smd,.zip')));
+const choose = guard(async () => openFiles(await pickFile('.bin,.md,.gen,.smd,.zip,.json')));
 $('#open').onclick = $('#open-top').onclick = choose;
 $('#demo').onclick = guard(async () => { $('#boot').textContent = 'Loading the demo...'; const r = await fetch('demo/dragons-castle.bin'); if (!r.ok) throw new Error('The demo could not be loaded.'); await openRom('dragons-castle.bin', new Uint8Array(await r.arrayBuffer())); });
 $('#tab-play').onclick = () => S.rom ? view('play') : null; $('#tab-studio').onclick = () => view('studio');

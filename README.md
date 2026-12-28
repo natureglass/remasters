@@ -15,6 +15,8 @@ Play your own Mega Drive (Genesis) games in the browser and switch between the o
 
 Approved remasters live in [remasters-packs](https://github.com/natureglass/remasters-packs).
 
+**New here?** The [guide](https://remasters.amidar.dev/guide.html) shows every step of making a remaster, from opening a game to sharing the result.
+
 ## Run it
 
 There is nothing to build. Serve the folder with any web server:

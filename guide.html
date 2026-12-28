@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Guide: make your own HD remaster</title>
+<meta name="description" content="Every step of remastering a Mega Drive game in your browser: explore the game, paint its characters and levels, add music, and share the result.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="reading">
+<header>
+  <a class="brand" href="./">Remasters</a>
+  <nav aria-label="Sections"><a href="./">Play</a><a id="guide" href="guide.html" aria-current="page">Guide</a></nav>
+</header>
+
+<main class="guide">
+  <div class="lead">
+    <h1>Make your own HD remaster</h1>
+    <p>You take a Mega Drive game you own, the Studio finds everything in it, you give the art a new look, and the game plays with it. No programming, and nothing to install.</p>
+  </div>
+
+  <nav class="contents" aria-label="On this page">
+    <h2>On this page</h2>
+    <ol>
+      <li><a href="#open">Open your game</a></li>
+      <li><a href="#explore">Find what's in it</a></li>
+      <li><a href="#paint">Paint it</a></li>
+      <li><a href="#check">Check it in the game</a></li>
+      <li><a href="#smooth">Smoother animation</a></li>
+      <li><a href="#music">New music</a></li>
+      <li><a href="#share">Finish and share</a></li>
+    </ol>
+    <ul>
+      <li><a href="#starters">Starters</a></li>
+      <li><a href="#safe">Keep your work safe</a></li>
+      <li><a href="#help">When something goes wrong</a></li>
+      <li><a href="#inside">How it works inside</a></li>
+    </ul>
+  </nav>
+
+  <article>
+    <section id="short">
+      <h2>The short version</h2>
+      <ol>
+        <li>Open your ROM and choose <b>Studio</b>.</li>
+        <li>Press <b>Use this starter</b> if there is one, or <b>Explore this game for me</b>.</li>
+        <li>Press <b>Go on to Paint</b> and save the first sheets.</li>
+        <li>Give each sheet to an image generator with its text, or paint it yourself.</li>
+        <li>Drop the results on the page and look at them in the game.</li>
+        <li>Under <b>Finish</b>, press <b>Save remaster</b> and share the file.</li>
+      </ol>
+      <p>You don't have to finish a game. Whatever you haven't painted keeps its original art, so a remaster of only the hero already works.</p>
+      <h3>What you need</h3>
+      <ul>
+        <li>Your own copy of the game as a ROM file: <code>.bin</code>, <code>.md</code>, <code>.gen</code>, <code>.smd</code>, or one of those in a <code>.zip</code>.</li>
+        <li>A computer with a recent browser. A phone works too, but exploring takes longer and painting is easier on a big screen.</li>
+        <li>An image generator such as Nano Banana, or any drawing app.</li>
+      </ul>
+      <p>Want to try it without a ROM? Press <b>Play the demo</b> on the <a href="./">front page</a>. The free game Dragon's Castle comes with the site, and every step below works with it.</p>
+    </section>
+
+    <section id="open">
+      <h2>1. Open your game</h2>
+      <p>Press <b>Open a ROM</b>, or drop the file on the page. The game starts, and three buttons under the screen switch the version: <b>Classic</b>, <b>Compare</b> and <b>HD</b>.</p>
+      <figure><img src="img/guide-compare.webp" width="1200" height="840" alt="The demo game in Compare: pixel art on the left, HD art on the right"><figcaption>Compare shows both versions at once. Drag the line to move it.</figcaption></figure>
+      <p>Your ROM stays on your device. The site has no server that could receive it.</p>
+      <p>Then choose <b>Studio</b> at the top. It has four steps: Explore, Paint, Music and Finish. You can go back and forth between them at any time.</p>
+    </section>
+
+    <section id="explore">
+      <h2>2. Find what's in it</h2>
+      <p>A cartridge has no list of its characters and levels. They have to be seen on the screen once. There are three ways to do that, and you can mix them.</p>
+      <div class="beside">
+        <div>
+          <h3>Use a starter</h3>
+          <p>If somebody went through this game before you, Explore says <b>Ready to paint</b>. Press the button, wait about a minute, and skip the rest of this step. <a href="#starters">More about starters</a></p>
+          <h3>Let the Studio explore</h3>
+          <p><b>Explore this game for me</b> plays the game in the background, many times faster than a person could. It tries things out, goes back when it gets stuck, looks for the energy counter so that it can't lose, and looks for a way into the other levels. It stops when nothing new turns up for a while.</p>
+          <p>It does best in games that scroll along or let you wander. Puzzles, passwords and long menus are hard for it.</p>
+          <h3>Play yourself</h3>
+          <p>Everything that comes by while you play is collected. Get past a part the Studio can't solve, then press <b>Explore more</b>: it goes on from where you have been.</p>
+        </div>
+        <figure><img src="img/guide-explore.webp" width="600" height="1191" loading="lazy" alt="The Explore step with a small live picture and bars for graphics and animations"><figcaption>The small picture shows what it is trying right now.</figcaption></figure>
+      </div>
+      <h3>What the bars mean</h3>
+      <dl>
+        <div><dt>Graphics</dt><dd>How much of the art in the cartridge was on the screen.</dd></div>
+        <div><dt>Levels</dt><dd>How many levels were visited. Only shown when the Studio found out how the game numbers them.</dd></div>
+        <div><dt>Animations</dt><dd>How complete the movements are, in the parts that were visited.</dd></div>
+      </dl>
+      <p>These are estimates. Don't wait for 100%: start painting, and explore more later. New finds go on new sheets, and what you painted stays.</p>
+      <p>When you have enough, press <b>Go on to Paint</b>. The Studio sorts everything out: it groups animations, joins the screens of a level into one map, and removes doubles.</p>
+    </section>
+
+    <section id="paint">
+      <h2>3. Paint it</h2>
+      <p>Everything is now on square sheets with a magenta background. The sheets players see the most come first, so the first few make the biggest difference.</p>
+      <figure><img src="img/guide-paint.webp" width="1600" height="1075" loading="lazy" alt="The Studio with the game on the left and the Paint step on the right"><figcaption>The Paint step. The bar shows how much of what players see is painted.</figcaption></figure>
+
+      <h3>With an image generator</h3>
+      <ol>
+        <li>Press <b>Save these sheets</b>. You get a zip with the sheets, and <code>PROMPTS.txt</code> with the words to paste for each kind of sheet.</li>
+        <li>Give the generator one sheet and the text for its kind. The text asks it to keep every shape in place, which is what matters most.</li>
+        <li>Save the result. Any size and any file name is fine, as long as the picture is square.</li>
+        <li>Drop your results on the page, one by one or all together. The Studio recognises each sheet, cuts it up and puts every piece in its place.</li>
+      </ol>
+      <div class="two">
+        <figure><img src="img/guide-sheet-before.webp" width="900" height="612" loading="lazy" alt="Part of a sheet with six pixel art frames of a walking witch"><figcaption>From the game</figcaption></figure>
+        <figure><img src="img/guide-sheet-after.webp" width="900" height="612" loading="lazy" alt="The same six frames redrawn smoothly, in the same places"><figcaption>Redrawn, everything in the same place</figcaption></figure>
+      </div>
+      <h3>Tips for good results</h3>
+      <ul>
+        <li><b>Settle the style first.</b> Work on one sheet with the hero until you like it. Then give that result along with every next sheet and ask for the same style.</li>
+        <li><b>Look at the outlines.</b> If figures moved or changed size, ask again. A picture that drifts will wobble in the game.</li>
+        <li><b>Keep the magenta flat.</b> No shadows or glow on the background, and no magenta or pink in the art itself.</li>
+        <li><b>Do levels in order.</b> Sheets of one level continue where the last one ended. Give the previous result along, so the colours match at the edge.</li>
+      </ul>
+      <h3>Automatically, with your own key</h3>
+      <p>Open <b>Paint automatically with your own Google AI key</b> and paste a key from Google AI Studio. The Studio then sends the sheets one by one and puts the results in place, using the first one as the style for the rest. Google charges you for this, about $0.10 to $0.13 a sheet when this guide was written. Press <b>Try one sheet</b> first. The key stays in your browser and only goes to Google.</p>
+      <h3>By hand, or piece by piece</h3>
+      <p>The links at the top of the Paint step show the same art in another way:</p>
+      <dl>
+        <div><dt>Objects</dt><dd>One character or item at a time, with all its frames. Save its sheet, paint it in any app, and open it again. Or drop a picture on a single frame.</dd></div>
+        <div><dt>Backgrounds</dt><dd>A whole level as one picture. Leave out things that move or break: they are drawn on top.</dd></div>
+        <div><dt>Loose tiles</dt><dd>Letters, numbers and small animated bits.</dd></div>
+      </dl>
+    </section>
+
+    <section id="check">
+      <h2>4. Check it in the game</h2>
+      <p>New art is in the game right away. Switch between Classic, Compare and HD while you play, or press <kbd>H</kbd>.</p>
+      <ul>
+        <li><b>Pause</b> the game in the Studio, and every sprite gets an outline. Click one to open it, or drop a new picture on it.</li>
+        <li><b>Show it in the game</b>, on an object, jumps to a moment where that frame is on the screen.</li>
+        <li><kbd>P</kbd> pauses, and <kbd>.</kbd> moves on by one frame. Good for checking an animation.</li>
+      </ul>
+    </section>
+
+    <section id="smooth">
+      <h2>5. Smoother animation</h2>
+      <div class="beside">
+        <div>
+          <p>Old games often have only a few frames for a movement. You can add pictures in between without touching the game.</p>
+          <ol>
+            <li>Under <b>Paint</b>, choose <b>Objects</b> and open a character.</li>
+            <li>Set <b>Pictures</b> for a frame to, say, 4. You get three more slots.</li>
+            <li>Set <b>over</b> to how long the original frame stays on the screen. The game draws 50 or 60 frames a second, so 8 is about a seventh of a second.</li>
+            <li>Drop a picture on each slot.</li>
+          </ol>
+          <p>Turn on <b>Repeat</b> for something that keeps moving while the original stands still, such as a flame.</p>
+          <p>The game keeps its own timing. Jumps and hits happen exactly when they did before.</p>
+        </div>
+        <figure><img src="img/guide-object.webp" width="600" height="1212" loading="lazy" alt="A ghost in the Studio: one original picture and four new ones for the same frame"><figcaption>One original picture, four new ones.</figcaption></figure>
+      </div>
+    </section>
+
+    <section id="music">
+      <h2>6. New music</h2>
+      <p>This step is optional, and the most puzzling one. You add a track and tell the Studio when to play it.</p>
+      <ol>
+        <li>Under <b>Music</b>, press <b>Add a track</b> and choose an audio file.</li>
+        <li>Go to a place in the game where the music plays that you want to replace, and press <b>Start over here</b>.</li>
+        <li>Go to a place with other music and press <b>Music changed</b>. If it is still the same music, press <b>Same music</b>.</li>
+        <li>Repeat until a few addresses are left. One of them holds the number of the track. Press <b>Use for</b> next to it.</li>
+        <li>Choose which original channels to silence. If sound effects disappear too, leave a channel on.</li>
+      </ol>
+    </section>
+
+    <section id="share">
+      <h2>7. Finish and share</h2>
+      <div class="beside">
+        <div>
+          <p>Under <b>Finish</b>, give your remaster a name and add your own name. Say in the credits who made what, and with which tools. Then press <b>Save remaster</b>.</p>
+          <p>The zip you get holds only your new art and music, never the game. Anyone with the same game can use it: they open their ROM, then your file.</p>
+          <h3>Get it on the front page</h3>
+          <p>Approved remasters load by themselves for everyone who opens the game. To add yours:</p>
+          <ol>
+            <li>Go to the <a href="https://github.com/natureglass/remasters-packs">list of approved remasters</a> on GitHub.</li>
+            <li>Unpack your zip into <code>packs/the-game/your-remaster/</code>, in small letters with hyphens.</li>
+            <li>Open a pull request. A check tells you if something is missing, and a person looks at it before it goes live.</li>
+          </ol>
+          <p>A game can have several remasters. People vote on GitHub with a thumbs-up or thumbs-down, and the best rated one plays first.</p>
+          <p>Only share art you made or are allowed to share. Characters still belong to their owners, and an owner can ask for a remaster to be taken down.</p>
+        </div>
+        <figure><img src="img/guide-finish.webp" width="600" height="1120" loading="lazy" alt="The Finish step with fields for the name, the maker, the licence and the credits"><figcaption>The Finish step.</figcaption></figure>
+      </div>
+    </section>
+
+    <section id="starters">
+      <h2>Starters: help the next person</h2>
+      <p>A starter is a small text file that lists what is in a game: every sprite, animation and level somebody found. It holds no graphics. The Studio of the next person plays the same moves on their own ROM and takes the pictures from there.</p>
+      <h3>Use one</h3>
+      <p>Starters from the list are offered under <b>Explore</b>. If you got one as a file, open your game and drop the file on the page, or use <b>Open a starter file</b>. It adds to what you have and leaves your painted art alone.</p>
+      <h3>Make one</h3>
+      <ol>
+        <li>Explore the game, or play it. Start the game fresh: what you play after loading a saved game can't be repeated by others, so it is left out.</li>
+        <li>Press <b>Go on to Paint</b>, so that everything is sorted out.</li>
+        <li>Under <b>Finish</b>, add your name and press <b>Save starter</b>.</li>
+        <li>Send the file to a friend, or press <b>Add it on GitHub</b> to offer it to everyone.</li>
+      </ol>
+      <p>A game can have starters from several people. The Studio combines them, so it helps even if you only found one level.</p>
+    </section>
+
+    <section id="safe">
+      <h2>Keep your work safe</h2>
+      <p>The Studio saves your project in this browser as you work. It isn't stored anywhere else, so clearing your browser data removes it. Press <b>Save project file</b> under <b>Finish</b> now and then, and use <b>Open project or remaster</b> to go on with it on another computer.</p>
+      <p>Don't share a project file. It contains original art from the game. Share a remaster or a starter instead.</p>
+    </section>
+
+    <section id="help">
+      <h2>When something goes wrong</h2>
+      <details><summary>Exploring stays in the menu or stops early</summary><p>Play the first minute yourself: go through the menus, start the game, and pass whatever is in the way. Then press <b>Explore more</b>.</p></details>
+      <details><summary>A character is missing</summary><p>It hasn't been on the screen yet. Play to where it appears with the Studio open, then choose <b>Paint</b> once more.</p></details>
+      <details><summary>A painted sheet isn't recognised</summary><p>This happens when it isn't square, when the figures moved too far, or when two sheets look almost the same. Use <b>Open painted</b> on the sheet it belongs to.</p></details>
+      <details><summary>There is a pink edge around the art</summary><p>The magenta background wasn't flat. Ask the generator for a plain background without shadows, or clean the edge in a drawing app.</p></details>
+      <details><summary>Something in the game keeps its old look</summary><p>That piece isn't painted. Pause the game and click it to see which one it is. Text and small animated bits are under <b>Loose tiles</b>.</p></details>
+      <details><summary>A remaster doesn't fit my game</summary><p>Games came out in several versions. The front page names the one you need. With another version, part of the art often still works.</p></details>
+      <details><summary>HD is slow</summary><p>The site lowers the detail by itself on slower devices. Closing other tabs helps too.</p></details>
+      <p>Still stuck? <a href="https://github.com/natureglass/remasters/issues">Ask on GitHub</a>, and say which game and version you use.</p>
+    </section>
+
+    <section id="inside">
+      <h2>How it works inside</h2>
+      <p>The original game runs in an emulator in your browser, and nobody changes it. For every line of the picture, the site notes which small tiles and sprites the console used. In HD it draws the picture a second time and puts new art where it recognises them. That's why you can switch in the middle of a jump: it is the same game all along.</p>
+      <p>A remaster is a folder with pictures, music and one text file that says which art belongs to which piece of the game, and for which version of the ROM. The format is open, so other players can support it too.</p>
+      <ul>
+        <li><a href="https://github.com/natureglass/remasters/blob/main/docs/how-it-works.md">The emulator and the drawing</a></li>
+        <li><a href="https://github.com/natureglass/remasters/blob/main/docs/pack-format.md">The format of a remaster</a></li>
+        <li><a href="https://github.com/natureglass/remasters/blob/main/docs/starters.md">Exploring, sheets and starters</a></li>
+      </ul>
+      <p class="fine">The pictures on this page show Dragon's Castle, a free game by Javier Degirolmo, with the demo remaster of this site.</p>
+    </section>
+    <p class="go"><a href="./">Open a game and start</a></p>
+  </article>
+</main>
+
+<footer>
+  <p>Made for fun. Not connected to Sega or any game's owner. Only use games you have the right to play.</p>
+  <p><a href="https://github.com/natureglass/remasters">Source code</a> <a href="https://github.com/natureglass/remasters-packs">Approved remasters</a> <a href="licences.html">Licences</a></p>
+</footer>
+</body>
+</html>

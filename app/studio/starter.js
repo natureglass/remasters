@@ -71,7 +71,12 @@ export function openStarter(p, j, got) {
 export function knownFrom(j, got, rom) {
   const map = new RomMap(rom), keys = [], tile = (id, px, o, w) => { const b = new Uint8Array(32); for (let y = 0; y < 8; y++) for (let x = 0; x < 4; x++) b[y * 4 + x] = px[o + y * w + x * 2] << 4 | px[o + y * w + x * 2 + 1]; map.add(id, b); };
   for (const h in got.tiles) { const k = tileKey(parseInt(h.slice(0, 8), 16), parseInt(h.slice(8), 16) | 0); keys.push(k); tile(k, got.tiles[h], 0, 8); } for (const k in got.sprites) { keys.push(k); const [w, h] = [+k[16] * 8, +k[17] * 8]; for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 8) tile(k + x + '.' + y, got.sprites[k], y * w + x, w); }
-  if (got.log) map.log.set(got.log); return { keys, places: [], curve: [], rom: map.save(), keep: j.energy === undefined ? [] : [j.energy], levels: j.levels || 0, visited: Array.from({ length: j.levels || 0 }, (_, i) => [i + 1, 99]), sessions: 1 };
+  if (got.log) map.log.set(got.log); const { graphics } = map.result(); return { share: Math.max(1, Math.round((j.levels ? (graphics + 1) / 2 : graphics) * 100)), keys, places: [], curve: [], rom: map.save(), keep: j.energy === undefined ? [] : [j.energy], levels: j.levels || 0, visited: Array.from({ length: j.levels || 0 }, (_, i) => [i + 1, 99]), sessions: 1 };
+}
+// Adds what is known from one source to what is known from another.
+export function mergeKnown(a, b) {
+  if (!a) return b; a.keys = [...new Set([...a.keys, ...b.keys])]; a.share = Math.max(a.share || 1, b.share || 1); if (b.levels > a.levels) Object.assign(a, { levels: b.levels, visited: b.visited }); if (!a.keep.length) a.keep = b.keep;
+  for (const k of ['seen', 'log']) for (let i = 0; i < a.rom[k].length; i++) a.rom[k][i] |= b.rom[k][i]; a.rom.plain = Math.max(a.rom.plain, b.rom.plain); a.rom.packed = Math.max(a.rom.packed, b.rom.packed); return a;
 }
 // Several people may have explored the same game. The recordings of all of them, one after the other.
 export const joinSegs = lists => { const out = []; for (const l of lists) { const n = out.length; for (const s of l) out.push({ ...s, from: s.from >= 0 ? s.from + n : -1 }); } return out; };

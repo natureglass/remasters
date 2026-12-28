@@ -13,6 +13,8 @@ const sceneKey = s => { let h = s.w * 7919 + s.h; const ids = s.map.map(v => v <
 
 const blockKey = b => b.w + 'x' + b.h + b.cells.map(c => c.join('.')).sort().join();
 // Adds what a scan found without touching anything the user has already named, sorted or painted.
+// A name that somebody gave, not one that was counted up
+const own = n => n && !/^(Object|Background) \d+$/.test(n) ? n : '';
 export function mergeScan(p, r) {
   const known = new Map(); for (const o of p.objects) for (const f of o.frames) known.set(f.key, [o, f]);
   const add = { objects: 0, frames: 0, scenes: 0, tiles: 0 };
@@ -21,11 +23,11 @@ export function mergeScan(p, r) {
     const home = frames.map(f => known.get(f.key)?.[0]).find(Boolean), fresh = frames.filter(f => !known.has(f.key) && !p.removed?.includes(f.key));
     for (const f of frames) { const k = known.get(f.key); if (k) { k[1].seen += f.seen; if (!k[1].px) Object.assign(k[1], { px: f.px, palette: f.palette }); } }
     if (!fresh.length) continue; add.frames += fresh.length;
-    if (home) home.frames.push(...fresh); else { p.objects.push({ id: 'object-' + ++p.seq, name: 'Object ' + p.seq, frames: fresh }); add.objects++; }
+    if (home) home.frames.push(...fresh); else { p.objects.push({ id: 'object-' + ++p.seq, name: own(o.name) || 'Object ' + p.seq, frames: fresh }); add.objects++; }
   }
   const old = new Set(p.scenes.map(s => s.key));
   p.scenes = p.scenes.filter(s => s.image || !s.px || r.scenes.every(n => n.w * n.h <= s.w * s.h || !covers(n, s)));
-  for (const s of r.scenes) { const key = sceneKey(s); if (old.has(key) || p.scenes.some(o => covers(o, s))) continue; p.seq++; p.scenes.push({ ...s, key, id: 'scene-' + p.seq, name: 'Background ' + p.seq, image: null }); add.scenes++; }
+  for (const s of r.scenes) { const key = sceneKey(s); if (old.has(key) || p.scenes.some(o => covers(o, s))) continue; p.seq++; p.scenes.push({ ...s, key, id: 'scene-' + p.seq, name: own(s.name) || 'Background ' + p.seq, image: null }); add.scenes++; }
   const have = new Set(p.tiles.map(t => t.h)), inScene = new Set(p.scenes.flatMap(s => s.tiles));
   for (const t of r.tiles) if (!have.has(t.h) && (t.moves || !inScene.has(t.h))) { p.tiles.push({ ...t, blob: null }); add.tiles++; }
   p.blocks ??= []; const haveB = new Set(p.blocks.map(blockKey)); for (const b of r.blocks || []) { const k = blockKey(b); if (haveB.has(k)) continue; haveB.add(k); p.blocks.push({ ...b, id: 'wall-' + (p.wallSeq = (p.wallSeq || 0) + 1) }); }
@@ -182,7 +184,7 @@ export async function importFiles(p, files, keyed) {
   const todo = []; for (const f of files) { if (/\.zip$/i.test(f.name)) { const z = unzipSync(new Uint8Array(await f.arrayBuffer())); for (const n in z) if (/\.(png|webp|jpe?g)$/i.test(n)) todo.push([n.split('/').pop(), new Blob([z[n]])]); } else todo.push([f.name, f]); }
   const r = { pictures: 0, sheets: 0, unknown: [], failed: [] };
   for (const [name, blob] of todo) {
-    const pg = pageOf(p, name); if (pg) { try { const { importPage } = await import('./pages.js'); r.pictures += await importPage(p, pg, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
+    const named = pageOf(p, name); if (named) { try { const { importPage, recognise } = await import('./pages.js'), pg = await recognise(p, blob, named); /* the picture knows better than the name */ if (!pg) { r.unknown.push(name); continue; } r.pictures += await importPage(p, pg, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
     const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''), o = p.objects.find(o => o.id === id), s = p.scenes.find(s => s.id === id);
     const pages = !o && !s && id !== 'tiles' && p.pages && await import('./pages.js'), like = pages && await pages.recognise(p, blob); if (like) { try { r.pictures += await pages.importPage(p, like, blob); r.sheets++; } catch (e) { r.failed.push(name + ': ' + e.message); } continue; }
     try { if (o) { const n = await importObject(o, p.scale, blob); r.pictures += n; r.sheets++; } else if (s) { await importScene(s, p.scale, blob, keyed); r.pictures++; r.sheets++; } else if (id === 'tiles') { r.pictures += await importTiles(p, blob); r.sheets++; } else r.unknown.push(name); } catch (e) { r.failed.push(name + ': ' + e.message); }

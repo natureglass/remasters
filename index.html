@@ -14,7 +14,7 @@
 <body data-view="welcome">
 <header>
   <a class="brand" href="./">Remasters</a>
-  <nav aria-label="Sections"><button id="tab-play" aria-pressed="true">Play</button><button id="tab-studio" aria-pressed="false">Studio</button></nav>
+  <nav aria-label="Sections"><button id="tab-play" aria-pressed="true">Play</button><button id="tab-studio" aria-pressed="false">Studio</button><a id="guide" href="guide.html">Guide</a></nav>
   <span id="game-name"></span>
   <button id="open-top" class="quiet">Open a ROM</button>
 </header>
@@ -41,7 +41,7 @@
     <p>You need your own copy of a game, in the version named here. With another version, part of the art often still fits.</p>
     <label class="field" id="games-search" hidden><span>Find a game</span><input type="search"></label>
     <ul id="games-list"><li class="fine">Loading the list...</li></ul>
-    <p class="fine">Your game isn't here? Open it anyway: every Mega Drive game plays, and you can start its remaster in the Studio.</p>
+    <p class="fine">Your game isn't here? Open it anyway: every Mega Drive game plays, and you can start its remaster in the Studio. <a href="guide.html">The guide shows every step.</a></p>
   </section>
 
   <section id="bench" hidden>
@@ -79,7 +79,7 @@
 </footer>
 <div id="toasts" role="status" aria-live="polite"></div>
 <input type="file" id="file" hidden>
-<div id="drop" hidden><p>Drop a ROM, a remaster or painted sheets</p></div>
+<div id="drop" hidden><p>Drop a ROM, a remaster, a starter or painted sheets</p></div>
 <script type="module" src="app/main.js"></script>
 </body>
 </html>
