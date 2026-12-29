@@ -10,7 +10,7 @@ const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: 
 const engine = new Engine($('#classic'), $('#hd'));
 const phone = matchMedia('(pointer: coarse)').matches; // touch only: playing, without the Studio
 let booted; const boot = () => booted ??= engine.init();
-const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true }), hd: () => S.mode === 'classic' && setMode('hd') });
+const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true, remember: false }), hd: () => S.mode === 'classic' && setMode('hd') });
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
 const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') studio.draw(); return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
@@ -44,10 +44,11 @@ async function openRom(name, bytes) {
   S.options = [...forRom(S.index, S.rom.sha)]; S.others = S.options.length ? [] : forTitle(S.index, info);
   for (const b of mem.own || []) try { S.options.push(own(await openPackZip(b), b)); } catch { /* an old file the format has moved past */ }
   if (!phone) await studio.open(S.rom);
-  let pick = (mem.stack || []).map(id => S.options.find(o => o.id === id)).filter(Boolean);
-  if (!mem.stack) { const best = S.options.find(o => o.exact && !o.mine) || S.options.find(o => o.exact); if (best) pick = [best]; }
-  else if (pick[0] && !pick[0].mine) { const top = S.options.find(o => o.exact && !o.mine); if (top && top !== pick[0] && top.score > pick[0].score && mem.told !== top.id) { toast(`A higher rated remaster is available: ${top.name}`); remember({ told: top.id }); } }
-  if (pick.length && S.view !== 'studio') { await usePacks(pick, { remember: false }); setMode('hd'); } else drawSide();
+  // What was chosen by hand stays. Otherwise the best rated one for this ROM starts by itself.
+  const fits = S.options.filter(o => o.exact), top = fits.find(o => !o.mine) || fits[0]; let pick = (mem.stack || []).map(id => S.options.find(o => o.id === id)).filter(Boolean); const chosen = pick.length > 0;
+  if (!chosen && top) pick = [top]; else if (chosen && !pick[0].mine && top && !top.mine && top !== pick[0] && top.score > pick[0].score && mem.told !== top.id) { toast(`A higher rated remaster is available: ${top.name}`); remember({ told: top.id }); }
+  try { engine.comp.ahead.known = JSON.parse(localStorage['next:' + S.rom.sha.slice(0, 12)] || '{}'); } catch { engine.comp.ahead.known = {}; }
+  S.due = null; if (pick.length && S.view !== 'studio') { await usePacks(pick, { remember: false }); setMode('hd'); if (!chosen && fits.length > 1) toast(`${pick[0].name} is on, the best rated of ${fits.length}. You can choose another one under Remasters.`); } else { S.due = pick; /* when leaving the Studio */ drawSide(); }
   $('#screen').focus();
 }
 const own = (pack, bytes) => ({ id: 'mine:' + pack.json.id, name: pack.json.name, author: pack.json.author, version: pack.json.version, licence: pack.json.licence, style: pack.json.style, coverage: pack.json.coverage, exact: pack.json.roms.some(r => r.sha256 === S.rom.sha), mine: true, pack, bytes });
@@ -126,7 +127,8 @@ function view(v) {
   if (v === 'studio' && !S.rom) return toast('Open a game first, then you can remaster it.');
   const was = S.view; S.view = v; document.body.dataset.view = v; $('#welcome').hidden = $('#games').hidden = v !== 'welcome'; $('#bench').hidden = v === 'welcome'; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
   $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio'); $('#guide').target = v === 'welcome' ? '' : '_blank'; /* a game that is open stays open */
-  if ((was === 'studio') !== (v === 'studio') && was !== 'welcome') guard(() => usePacks(S.stack, { quiet: true, remember: false }))(); else drawSide();
+  const due = v === 'play' && !S.stack.length && S.due?.length ? S.due : null; if (v === 'play') S.due = null;
+  if ((was === 'studio') !== (v === 'studio') && was !== 'welcome') guard(async () => { await usePacks(due || S.stack, { quiet: !due, remember: false }); if (due) setMode('hd'); })(); else drawSide();
 }
 const choose = guard(async () => openFiles(await pickFile('.bin,.md,.gen,.smd,.zip,.json')));
 $('#open').onclick = $('#open-top').onclick = choose;
@@ -157,6 +159,7 @@ $('#flip').onclick = () => { if (!S.stack.length) return toast('There is no HD v
 if (phone) { addEventListener('popstate', leave); $('#screen').addEventListener('click', () => { if (S.mode !== 'split') enter(); }); $('#full').textContent = 'Play'; $('#reset').textContent = 'Restart'; $('.tools').before($('#full')); }
 engine.addEventListener('state', () => { $('#pause').textContent = engine.running ? 'Pause' : 'Play'; });
 engine.addEventListener('size', ({ detail: { w, h: hh } }) => { $('#screen').style.setProperty('--ar', hh > 224 ? '4 / 3' : '10 / 7'); $('#desk').style.setProperty('--ar', hh > 224 ? '4 / 3' : '10 / 7'); $('#pick').width = w; $('#pick').height = hh; });
+engine.addEventListener('stage', () => { try { if (S.rom) localStorage['next:' + S.rom.sha.slice(0, 12)] = JSON.stringify(engine.comp.ahead.known); } catch { } });
 engine.addEventListener('slower', () => phone || toast('This device is a bit slow for full HD, so the picture is now drawn at half the detail.'));
 engine.addEventListener('trouble', e => toast(e.detail, true));
 addEventListener('keydown', e => { if (!S.rom || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });

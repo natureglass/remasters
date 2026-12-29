@@ -131,7 +131,9 @@ export async function openPackUrl(base) {
   if (!r.ok) throw new Error('The pack could not be downloaded.');
   const json = await r.json(), bad = checkPack(json);
   if (bad.length) throw new Error('This pack has problems: ' + bad[0]);
-  return { json, file: async n => { const f = await fetch(new URL(n, base)); if (!f.ok) throw new Error(n + ' could not be downloaded'); return f.blob(); } };
+  // what was fetched is kept, compressed as it came, for as long as the page is open
+  const kept = new Map(), get = async n => { const f = await fetch(new URL(n, base)); if (!f.ok) throw new Error(n + ' could not be downloaded'); return f.blob(); };
+  return { json, file: n => { if (!kept.has(n)) { const p = get(n); kept.set(n, p); p.catch(() => kept.delete(n)); } return kept.get(n); } };
 }
 export function zipPack(json, files) {
   const z = { 'pack.json': strToU8(JSON.stringify(json)) };

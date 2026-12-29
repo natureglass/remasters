@@ -2,23 +2,22 @@
 import * as T from '../../vendor/three.js';
 import { LINES, SLOTS } from '../capture.js';
 import { tint } from './matcher.js';
+import { keyOfHash } from './bands.js';
+import { Ahead } from './ahead.js';
 
-const PAGE = 2048, CRAMS = 8, REFS = 1024, EDGE = 2;
+const PAGE = 2048, GRID = 6, SLOT = Math.floor(PAGE / GRID), FADE = 9, CRAMS = 8, REFS = 1024, EDGE = 2;
 
-// A painted background, cut into parts that fit on atlas pages. `need` pages while it is on the screen.
+// A painted background, cut into squares that each take one place on the atlas pages.
 class Room {
   constructor(pack, s, scale) {
-    this.pack = pack; this.s = s; this.scale = scale; this.pages = null; this.used = 0;
-    const cell = this.cell = 8 * scale, n = this.n = Math.floor((PAGE - EDGE * 2) / cell), W = s.w * cell, H = s.h * cell, st = n * cell; this.cols = Math.ceil(s.w / n); this.parts = [];
-    let page = 0, x = 0, y = 0, row = 0;
-    for (let py = 0; py < H; py += st) for (let px = 0; px < W; px += st) {
-      const w = Math.min(st, W - px), h = Math.min(st, H - py), fw = w + EDGE * 2, fh = h + EDGE * 2;
-      if (x + fw > PAGE) { x = 0; y += row; row = 0; } if (y + fh > PAGE) { page++; x = y = row = 0; }
-      this.parts.push({ x: px, y: py, w, h, page, ax: x, ay: y }); x += fw; row = Math.max(row, fh);
-    }
-    this.need = page + 1;
+    this.pack = pack; this.s = s; this.scale = scale; this.slots = null; this.up = 0; this.used = 0; this.view = 0;
+    const cell = this.cell = 8 * scale, n = this.n = Math.floor((SLOT - EDGE * 2) / cell); this.cols = Math.ceil(s.w / n); this.parts = [];
+    for (let R = 0; R < s.h; R += n) for (let C = 0; C < s.w; C += n) this.parts.push({ i: this.parts.length, x: C * cell, y: R * cell, w: Math.min(n, s.w - C) * cell, h: Math.min(n, s.h - R) * cell, row: R + n / 2 });
+    this.need = this.parts.length;
   }
-  at(C, R) { const q = this.parts[Math.floor(R / this.n) * this.cols + Math.floor(C / this.n)]; return q ? [q.ax + EDGE + (C % this.n) * this.cell, q.ay + EDGE + (R % this.n) * this.cell, this.pages[q.page], this.scale] : null; }
+  part(C, R) { return Math.floor(R / this.n) * this.cols + Math.floor(C / this.n); }
+  get done() { return this.up === this.need; }
+  at(C, R) { const s = this.slots?.[this.part(C, R)]; return s && s.up ? [s.x + EDGE + (C % this.n) * this.cell, s.y + EDGE + (R % this.n) * this.cell, s.page, this.scale] : null; }
 }
 
 const COMMON = `
@@ -111,7 +110,7 @@ void main() {
 }`;
 const SCREEN_VS = `in vec3 position; out vec2 vP; uniform vec2 uSize; void main() { vP = vec2(position.x + 0.5, 0.5 - position.y) * uSize; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }`;
 const SCREEN_FS = COMMON + `
-uniform sampler2D tSprites, tInfo; uniform bool uHd; uniform vec4 uShow;
+uniform sampler2D tSprites, tInfo; uniform bool uHd; uniform vec4 uShow; uniform vec3 uFade;
 in vec2 vP; out vec4 o;
 struct Px { vec4 c; float hi; };
 vec4 art(uvec4 e, vec2 uv, uint cr) { return tinted(textureLod(tAtlas, vec3((vec2(e.rg) + uv) / ${PAGE}.0, float(e.b & 255u)), 0.0), e.a - 1u, cr); }
@@ -121,22 +120,24 @@ Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
   float fx = px - float(si) * 8.0; uint row = (s >> 16) & 7u;
   bool hf = (s & 0x800u) != 0u, vf = (s & 0x1000u) != 0u;
   uint pal = (s >> 13) & 3u; Px r; r.hi = float((s >> 15) & 1u);
+  uvec4 e = uvec4(0u); bool under = false; vec4 room = vec4(0.0); float k = uFade[p]; // k: how far a background has blended in
   if (uHd) {
     int cell = int(s >> 20);
     vec2 uv = vec2(fx, float(row) + fy); int n = int(s & 0x7ffu) + int(pal) * 2048;
-    uvec4 e = texelFetch(tCells, ivec2(cell & 63, p * 64 + (cell >> 6)), 0); bool under = (e.b >> 15) == 1u;
-    if (e.a != 0u && !under) { r.c = art(e, uv * float(e.b >> 8), L.z); return r; }
+    e = texelFetch(tCells, ivec2(cell & 63, p * 64 + (cell >> 6)), 0); under = (e.b >> 15) == 1u; e.b &= 0x7fffu;
+    if (e.a != 0u) { room = art(e, uv * float(e.b >> 8), L.z); if (!under && k >= 1.0) { r.c = room; return r; } }
     uvec4 t = texelFetch(tTiles, ivec2(n & 127, (n >> 7) + int(L.y) * 64), 0);
     if (t.a != 0u) {
       float sc = float(t.b >> 8); if (hf) uv.x = 8.0 - uv.x; if (vf) uv.y = 8.0 - uv.y;
       r.c = art(t, clamp(uv * sc, vec2(0.5), vec2(8.0 * sc - 0.5)), L.z);
-      if (under) { e.b &= 0x7fffu; r.c += art(e, vec2(fx, float(row) + fy) * float(e.b >> 8), L.z) * (1.0 - r.c.a); }
+      if (under) r.c += room * k * (1.0 - r.c.a); else if (e.a != 0u) r.c = mix(r.c, room, k);
       return r;
     }
   }
   int ix = int(floor(fx)), iy = int(row); if (hf) ix = 7 - ix; if (vf) iy = 7 - iy;
   uint c = pix(L.y, s & 0x7ffu, ix, iy);
   r.c = c == 0u ? vec4(0.0) : vec4(cram(pal * 16u + c, L.z), 1.0);
+  if (e.a != 0u && !under) r.c = mix(r.c, room, k);
   return r;
 }
 vec3 over(vec3 d, vec4 s) { return s.rgb + d * (1.0 - s.a); }
@@ -183,7 +184,7 @@ export class Compositor {
       tCram: tex(new Uint8Array(64 * LINES * 4), 64, LINES, T.RGBAFormat, T.UnsignedByteType, 'RGBA8'),
       tTint: tex(new Float32Array(CRAMS * 2 * REFS * 4), CRAMS * 2, REFS, T.RGBAFormat, T.FloatType, 'RGBA32F'),
     };
-    this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uShow: { value: [1, 1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null } };
+    this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uShow: { value: [1, 1, 1, 1] }, uFade: { value: [1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null } };
     for (const k in this.t) this.u[k] = { value: this.t[k] };
     this.cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const MAX = 1400, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1);
@@ -196,7 +197,7 @@ export class Compositor {
     this.sprScene = new T.Scene(); this.sprScene.add(sm); this.mesh = sm;
     const full = new T.Mesh(new T.PlaneGeometry(1, 1), mat('precision highp float;' + SCREEN_VS, SCREEN_FS, false)); full.frustumCulled = false;
     this.scrScene = new T.Scene(); this.scrScene.add(full);
-    this.pages = 0; this.makeAtlas(1); this.tintRows = new Map();
+    this.budget = 16; this.ahead = new Ahead(); this.fades = [null, null, null]; this.pages = 0; this.makeAtlas(1); this.tintRows = new Map();
   }
 
   /* atlas --------------------------------------------------------------- */
@@ -236,11 +237,13 @@ export class Compositor {
       q.at = { page: sh.page, x: sh.x + G, y: sh.y + G, w: q.w, h: q.h }; sh.x += w; sh.h = Math.max(sh.h, h);
     }
     const fixed = parts.length ? sh.page + 1 : 0, gl = this.gl;
-    // backgrounds are large, so they get a few pages of their own and are loaded when a room is entered
+    // Backgrounds are large, so they share a number of pages, cut into equal squares. Which ones are there depends
+    // on where the player is: see ahead.js.
     const rooms = plan.flatMap(p => (p.pack.json.scenes || []).map(s => new Room(p.pack, s, s.scale || p.S))), all = rooms.reduce((n, r) => n + r.need, 0), two = rooms.map(r => r.need).sort((a, b) => b - a).slice(0, 2).reduce((a, b) => a + b, 0);
-    const pages = Math.max(1, fixed + Math.min(all, Math.max(two, 6)));
-    if (pages > Compositor.maxPages(gl)) throw new Error('These packs hold more art than this device can load. Turn one of them off.');
-    this.makeAtlas(pages); this.rooms = rooms; this.free = Array.from({ length: pages - fixed }, (_, i) => fixed + i);
+    const each = GRID * GRID, most = Compositor.maxPages(gl), least = Math.ceil(two / each); if (Math.max(1, fixed + least) > most) throw new Error('These packs hold more art than this device can load. Turn one of them off.');
+    const some = Math.min(Math.ceil(all / each), Math.max(least, Math.min(this.budget, most - fixed))), pages = Math.max(1, fixed + some);
+    this.makeAtlas(pages); this.rooms = rooms; this.fades = [null, null, null]; this.wanted = []; this.free = Array.from({ length: some * each }, (_, i) => ({ page: fixed + Math.floor(i / each), x: (i % GRID) * SLOT, y: Math.floor(i % each / GRID) * SLOT, up: false }));
+    this.ahead.set(rooms.map(r => ({ id: r.s.id, tiles: [...new Set(r.s.tiles.map(keyOfHash))].filter(Boolean), size: r.need })), some * each);
     const cv = document.createElement('canvas'); const cx = cv.getContext('2d', { willReadFrequently: true });
     for (let i = 0; i < parts.length; i++) {
       const q = parts[i]; cv.width = q.w + G * 2; cv.height = q.h + G * 2;
@@ -250,7 +253,7 @@ export class Compositor {
       if (i % 20 === 19) { progress(0.7 + i / parts.length * 0.3); await new Promise(r => setTimeout(r)); }
     }
     for (const p of plan) p.bmps?.forEach(b => b.close());
-    progress(1);
+    progress(1); this.download(rooms);
     return plan.map(p => ({
       json: p.pack.json, exact: p.exact,
       place: (f, x, y, w, h) => { const a = p.want.get(f)?.get([x, y, w, h].join()); return a ? { ...a, scale: p.S } : null; },
@@ -265,24 +268,48 @@ export class Compositor {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); this.r.resetState();
   }
 
-  // Brings in the art of a room. Until it is there, the room is shown as the original.
+  /* backgrounds --------------------------------------------------------- */
+  // Fetches the pictures of all rooms, three at a time, so that a new stage never has to wait for the internet.
+  async download(rooms) {
+    if (navigator.connection?.saveData) return; const atlas = this.atlasTex, todo = this.ahead.order().map(i => rooms[i]);
+    await Promise.all([0, 1, 2].map(async () => { while (todo.length && atlas === this.atlasTex) { const r = todo.shift(); await r.pack.file(r.s.image).catch(() => {}); } }));
+  }
+  // Called for every picture of the game: keeps the rooms on the screen, and the ones that are likely to follow, ready.
+  follow(planes, c, keys) {
+    if (!this.rooms?.length) return; const A = this.ahead, on = planes.map(pl => pl ? this.rooms.indexOf(pl.S.cells) : -1), fresh = A.stage(on);
+    if (keys) A.memory(keys); if (A.dirty) { A.dirty = false; let room = this.total(); this.wanted = []; for (const i of A.order()) { const r = this.rooms[i]; if (r.need <= room) { room -= r.need; this.wanted.push(r); } } }
+    planes.forEach(pl => { if (!pl) return; const r = pl.S.cells; r.used = c.frame; r.view = pl.list.length ? pl.list[2 + 5 * (pl.list.length / 10 | 0)] : 0; this.enter(r, true); });
+    if (!this.rooms.some(r => r.loading)) { const r = this.wanted.find(r => !r.slots && !((r.retry || 0) > performance.now())); if (r) this.enter(r, false); }
+    return fresh;
+  }
+  total() { return this.free.length + this.rooms.reduce((n, r) => n + (r.slots?.length || 0), 0); }
+  drop(r) { this.free.push(...r.slots.map(s => { s.up = false; return s; })); r.slots = null; r.up = 0; }
+  // Brings in the art of a room, the part that the player sees first. Until that is there, the original is shown.
   enter(room, now) {
-    room.used = now; if (room.pages || room.loading || now < (room.retry || 0)) return;
-    const atlas = this.atlasTex; room.loading = (async () => {
+    if (now) room.hurry = true; if (room.slots || room.loading || (room.retry || 0) > performance.now()) return;
+    const atlas = this.atlasTex, gone = () => atlas !== this.atlasTex; room.hurry = now; room.loading = (async () => {
       let bmp; try {
-        bmp = await createImageBitmap(await room.pack.file(room.s.image), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-        if (atlas !== this.atlasTex) return;
-        while (this.free.length < room.need) { const old = this.rooms.filter(r => r.pages && r !== room).sort((a, b) => a.used - b.used)[0]; if (!old) throw new Error('This background is too large for this device.'); this.free.push(...old.pages); old.pages = null; }
-        const pages = this.free.splice(0, room.need), cv = document.createElement('canvas'), cx = cv.getContext('2d');
-        for (let i = 0; i < room.parts.length; i++) { // real neighbours in the border, so edges blend
-          const q = room.parts[i]; cv.width = q.w + EDGE * 2; cv.height = q.h + EDGE * 2; cx.drawImage(bmp, q.x - EDGE, q.y - EDGE, cv.width, cv.height, 0, 0, cv.width, cv.height); this.upload(cv, q.ax, q.ay, pages[q.page]);
-          if (i < room.parts.length - 1) { await new Promise(r => setTimeout(r)); if (atlas !== this.atlasTex) return; }
+        bmp = await createImageBitmap(await room.pack.file(room.s.image), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); if (gone()) return;
+        if (this.free.length < room.need) for (const r of this.rooms.filter(r => r.slots && !r.loading && r !== room).sort((a, b) => this.wanted.includes(a) - this.wanted.includes(b) || a.used - b.used)) { if (!room.hurry && this.wanted.includes(r)) break; this.drop(r); if (this.free.length >= room.need) break; }
+        if (this.free.length < room.need) { if (room.hurry) throw new Error('This background is too large for this device.'); room.retry = performance.now() + 1000; return; }
+        room.slots = this.free.splice(0, room.need); const cv = this.cut ??= document.createElement('canvas'), cx = cv.getContext('2d'), left = [...room.parts]; cv.width = cv.height = SLOT;
+        while (left.length) {
+          const t = performance.now(), view = room.view; left.sort((a, b) => Math.abs(b.row - view) - Math.abs(a.row - view)); this.uploads(true);
+          do { const q = left.pop(), s = room.slots[q.i], w = q.w + EDGE * 2, h = q.h + EDGE * 2; cx.clearRect(0, 0, w, h); cx.drawImage(bmp, q.x - EDGE, q.y - EDGE, w, h, 0, 0, w, h); /* real neighbours in the border, so edges blend */ this.gl.texSubImage3D(this.gl.TEXTURE_2D_ARRAY, 0, s.x, s.y, s.page, w, h, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, cv); s.up = true; room.up++; } while (left.length && performance.now() - t < (room.hurry ? 8 : 2));
+          this.uploads(false); if (left.length) { await new Promise(r => setTimeout(r, room.hurry ? 0 : 12)); if (gone()) return; }
         }
-        room.pages = pages; this.onroom?.();
-      } catch (e) { room.retry = now + 300; console.warn(room.s.image, e.message); } finally { bmp?.close(); room.loading = null; }
+        if (room.hurry) this.onroom?.();
+      } catch (e) { room.retry = performance.now() + 5000; if (room.slots && !gone()) this.drop(room); console.warn(room.s.image, e.message); } finally { bmp?.close(); room.loading = null; }
     })();
   }
-  async settle() { for (let i = 0; i < 3; i++) await Promise.all((this.rooms || []).map(r => r.loading)); }
+  uploads(on) { const gl = this.gl; if (on) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.atlasTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); } gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, on); if (!on) this.r.resetState(); }
+  async settle() { for (let i = 0; i < 3; i++) await Promise.all((this.rooms || []).map(r => r.hurry && r.loading)); }
+  // Art that came too late blends in instead of jumping in.
+  fade(p, S, drawn, c) {
+    const f = this.fades[p]; if (!S) { this.fades[p] = null; return 1; } if (!f || f.S !== S) { this.fades[p] = { S, from: drawn ? -1e9 : null, at: c.frame }; return 1; }
+    if (!drawn) { f.from = null; f.at = c.frame; return 1; } if (f.from === null) f.from = Math.max(...c.palette()) > 40 ? c.frame - 1 : -1e9; // nothing to blend in the dark
+    if (c.frame <= f.at) f.from = -1e9; /* paused, or another moment */ f.at = c.frame; return Math.min(1, (c.frame - f.from) / FADE);
+  }
 
   /* frame --------------------------------------------------------------- */
   // list: result of Matcher.frame, or null to redraw the original
@@ -321,7 +348,9 @@ export class Compositor {
     const hd = !!list; this.u.uHd.value = hd; this.u.uShow.value = show;
     if (hd) {
       const cells = t.tCells.image.data; cells.fill(0);
-      list.planes.forEach((pl, p) => { if (!pl) return; const l = pl.list, S = pl.S, room = S.cells; this.enter(room, c.frame); if (!room.pages) return;
+      list.planes.forEach((pl, p) => {
+        const room = pl?.S.cells, l = pl?.list || [], S = pl?.S; let ready = !!room?.slots; if (ready && !room.done) for (let i = 0; i < l.length && ready; i += 5) { const s = room.slots[room.part(l[i + 1], l[i + 2])]; ready = !s || s.up; } // all of what is on the screen, never a mixture
+        this.u.uFade.value[p] = this.fade(p, S, ready, c); if (!ready) return;
         for (let i = 0; i < l.length; i += 5) { const e = room.at(l[i + 1], l[i + 2]); if (!e) continue; const o = (p * 4096 + l[i]) * 4; cells[o] = e[0]; cells[o + 1] = e[1]; cells[o + 2] = e[2] | (e[3] << 8) | (l[i + 4] << 15); cells[o + 3] = tintRow(S.refs[l[i + 3]], l[i + 3]) + 1; } });
       up('tCells');
       const tl = t.tTiles.image.data; tl.fill(0);

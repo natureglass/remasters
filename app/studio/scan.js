@@ -55,7 +55,7 @@ export class Scan {
   cut(where) { this.t++; this.frames.push(null); this.where = where ? [...where] : [null, null, null]; this.prevPos = new Map(); }
 
   add(c) {
-    const t = this.t++; if (!c.usable || !c.nsnap) { this.frames.push(null); return; }
+    const t = this.t++; if (!c.whole || !c.nsnap) { this.frames.push(null); return; }
     this.screens++;
     this.sprites(c, t);
     if (Math.max(...c.palette(112)) < 30) this.where = [null, null, null]; // faded to black: the next picture may be another room

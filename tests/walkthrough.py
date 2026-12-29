@@ -102,6 +102,19 @@ with sync_playwright() as p:
     with pg.expect_file_chooser() as fc: pg.click('#open-top')
     fc.value.set_files(bad); ok('a wrong file gives a clear message', until("document.querySelector('#toasts').textContent.includes('look like a Mega Drive ROM')", 5000)); ok('and the game keeps going', ev('remasters.engine.running'))
     cx.close()
+    # which remaster starts by itself: the one with the most votes, until somebody chooses another one
+    import json as J
+    def votes(r):
+        j = J.load(open(os.path.join(ROOT, 'demo/packs/index.json'))); g = j['games'][0]; g['packs'].append({**g['packs'][0], 'id': 'voted', 'name': 'Voted', 'recommended': False, 'votes': {'up': 30, 'down': 1}}); r.fulfill(json=j)
+    cx = b.new_context(viewport={'width': 1366, 'height': 768}); cx.route('**/demo/packs/index.json', votes); pg = cx.new_page(); ev = pg.evaluate; pg.on('pageerror', lambda e: errors.append('choice: ' + str(e))); pg.goto(u + '/'); until("window.remasters"); on = "remasters.state.mode === 'hd' && remasters.state.stack[0]?.name"
+    pg.click('#demo'); ok('the best rated remaster starts by itself', until(on + " === 'Voted'") and 'best rated of 2' in ev("document.querySelector('#toasts').textContent"))
+    pg.click('#tab-studio'); pg.wait_for_timeout(1500); ev("remasters.studio.refresh()"); pg.wait_for_timeout(1000); pg.click('#tab-play'); pg.wait_for_timeout(800); pg.reload(); until("window.remasters"); pg.click('#demo'); ok('also after a visit to the Studio', until(on + " === 'Voted'"))
+    pg.click('text=Stop using >> nth=0'); until("!remasters.state.stack.length"); pg.reload(); until("window.remasters"); pg.click('#demo'); ok('and after it was switched off', until(on + " === 'Voted'"))
+    pg.locator('.pack', has_text='Candlelight').get_by_role('button', name='Use this').click(); until(on + " === 'Candlelight'"); pg.reload(); until("window.remasters"); pg.click('#demo'); ok('a choice of your own stays', until(on + " === 'Candlelight'"))
+    # backgrounds
+    ok('the next stages are ready before they are needed', until("remasters.engine.comp.rooms.every(r => r.done)", 30000), ev("remasters.engine.comp.rooms.filter(r => !r.done).length"))
+    blend = ev('''async () => { const e = remasters.engine, C = e.comp, wait = t => new Promise(y => setTimeout(y, t)); await e.reset(); e.play(); let r; for (let i = 0; i < 300 && !r; i++) { await wait(50); const p = e.list?.planes?.[0]; if (p && Math.max(...e.c.palette()) > 100) r = p.S.cells; } if (!r) return 'no stage'; const was = r.pack.file; r.pack.file = async n => { await wait(400); return was(n); }; C.drop(r); const seen = []; for (let i = 0; i < 400 && !(seen.at(-1) === 1 && seen.some(q => q < 1)); i++) { await wait(8); const p = e.list?.planes?.[0]; if (p?.S.cells === r && r.done) seen.push(C.u.uFade.value[0]); } r.pack.file = was; return seen; }''')
+    ok('art that comes late blends in', isinstance(blend, list) and len(blend) > 1 and any(0 < q < 1 for q in blend) and blend[-1] == 1, blend); cx.close()
     # phone: playing only
     cx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, has_touch=True, is_mobile=True); pg = cx.new_page(); ev = pg.evaluate; pg.on('pageerror', lambda e: errors.append('phone: ' + str(e))); pg.goto(u + '/'); pg.wait_for_timeout(1500); pg.screenshot(path=T + '/a-phone.png')
     seen = "(s => { const r = document.querySelector(s)?.getBoundingClientRect(); return !!r && r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })"; dark = ev("getComputedStyle(document.documentElement).backgroundColor.match(/\\d+/g).every(v => v < 60)")

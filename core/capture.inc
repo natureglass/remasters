@@ -10,6 +10,15 @@
 capture_t cap;
 int capture_enabled = 1;
 static uint32 tile_hash[0x800][2];
+static uint8 used[0x800];  /* rows of each tile that were drawn since the last copy of the tile memory */
+static uint8 stale[0x800]; /* rows that changed after that, which the last copy still has as they were */
+
+static void use_row(int tile, int row)
+{
+  tile &= 0x7ff; row = 1 << (row & 7);
+  used[tile] |= row;
+  if (stale[tile] & row) cap.h.flags |= CAP_OVERFLOW;
+}
 
 static void hash_tile(int name)
 {
@@ -68,6 +77,7 @@ static void capture_plane(int line, int plane, uint32 xscroll, int start, int en
     pair = *(uint32 *)&vram[(uint16)(base + (cell << 1) + (i << 2))];
     out[(column + 1) * 2]     = (pair & 0xffff) | ((v & 7) << 16) | ((cell + i * 2) << 20);
     out[(column + 1) * 2 + 1] = (pair >> 16)    | ((v & 7) << 16) | ((cell + i * 2 + 1) << 20);
+    use_row(pair, pair & 0x1000 ? ~v : v); use_row(pair >> 16, pair & 0x10000000 ? ~v : v);
   }
 }
 
@@ -136,8 +146,24 @@ static void capture_line(int line)
       memcpy(cap.vram[cap.h.nsnap], vram, 0x10000);
       memcpy(cap.hash[cap.h.nsnap], tile_hash, sizeof(tile_hash));
       cap.h.nsnap++;
+      memset(used, 0, sizeof(used)); memset(stale, 0, sizeof(stale));
     }
-    else cap.h.flags |= CAP_OVERFLOW;
+    /* No room for another copy. Games load graphics for the next screen, or move stars, while this one is drawn.
+       The last copy takes every row that no line has used yet. The others stay as they were drawn. */
+    else for (i = 0; i < bg_list_index; i++)
+    {
+      int t = bg_name_list[i], y;
+      uint32 *to = (uint32 *)&cap.vram[CAP_SNAPS - 1][t << 5], *from = (uint32 *)&vram[t << 5];
+      cap.h.flags |= CAP_PACKED;
+      for (y = 0; y < 8; y++)
+      {
+        int row = 1 << y;
+        stale[t] &= ~row;
+        if (to[y] == from[y]) continue;
+        if (used[t] & row) stale[t] |= row; else to[y] = from[y];
+      }
+      if (!used[t]) memcpy(cap.hash[CAP_SNAPS - 1][t], tile_hash[t], sizeof(tile_hash[t]));
+    }
   }
   snap = cap.h.nsnap - 1;
 
@@ -164,6 +190,7 @@ static void capture_line(int line)
       int s0 = a ? clip[1].left : 0, s1 = a ? clip[1].right : wide;
       uint32 row = (line >> 3) << (6 + (reg[12] & 1));
       uint16 *nt = (uint16 *)&vram[ntwb | row];
+      for (i = s0 * 2; i < s1 * 2; i++) use_row(nt[i], nt[i] & 0x1000 ? ~line : line);
       for (i = s0 * 2; i < s1 * 2; i++)
         cap.slots[line][CAP_W][i + 2] = nt[i] | ((line & 7) << 16) | (((row >> 1) + i) << 20);
       L->w0 = s0 << 4; L->w1 = s1 << 4;
@@ -190,6 +217,11 @@ static void capture_line(int line)
       cap.obj[line][n][0] = o->attr | (o->xpos << 16);
       cap.obj[line][n][1] = o->ypos | (o->size << 8) | (o->order << 16) | ((vis >> 3) << 24);
       n++;
+      {
+        int h = (o->size & 3) + 1, y = o->ypos & 31;
+        if (o->attr & 0x1000) y = h * 8 - 1 - y;
+        for (i = 0; i <= ((o->size >> 2) & 3); i++) use_row(o->attr + i * h + (y >> 3), y);
+      }
       if (px >= max) break;
       o++;
     }

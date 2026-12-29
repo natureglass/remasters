@@ -12,6 +12,7 @@
 
 #define CAP_UNSUPPORTED 1 /* interlaced or 8-bit mode: show the original picture */
 #define CAP_OVERFLOW    2 /* tile memory changed too often during the frame */
+#define CAP_PACKED      4 /* the last copy also holds later changes, to tiles that no line had used */
 
 #define CAP_ON        1
 #define CAP_STE       2

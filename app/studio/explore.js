@@ -37,7 +37,7 @@ export class Explorer {
   // peek: only look, without counting what is new
   look(peek) {
     if (this.map && !peek && ++this.polls % 8 === 0) this.map.poll(this.core);
-    this.buf = this.core.capture(this.buf); const c = new Capture(this.buf, this.core.layout), out = { news: 0, tiles: 0, sprites: 0, dark: true, set: new Set(), spr: '' }; this.c = c; if (!c.usable || !c.nsnap) return out;
+    this.buf = this.core.capture(this.buf); const c = new Capture(this.buf, this.core.layout), out = { news: 0, tiles: 0, sprites: 0, dark: true, set: new Set(), spr: '' }; this.c = c; if (!c.whole || !c.nsnap) return out;
     const pal = c.palette(112); out.dark = Math.max(...pal) < 40; let n = 0; out.blocks = [];
     for (let p = 0; p < 2; p++) {
       const list = bands(c, p), at = new Map(), cols = list.cols;

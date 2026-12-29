@@ -10,12 +10,12 @@ const here = f => new URL(f, import.meta.url);
 export class Engine extends EventTarget {
   constructor(classic, hd) {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
-    this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) this.matcher.effects.budget = 280; /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
+    this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
     this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
-    this.comp.onroom = () => this.refresh();
+    this.comp.onroom = () => this.refresh(); if (this.small || navigator.deviceMemory < 4) this.comp.budget = 6;
     this.hdCanvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.emit('trouble', 'The graphics driver restarted. Reload the page to carry on; your last save is safe.'); });
     this.audio = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await this.audio.audioWorklet.addModule(here('./audio-worklet.js'));
@@ -70,6 +70,7 @@ export class Engine extends EventTarget {
     // The HD canvas lies on top of the original one. A few frames can't be rebuilt
     // (see core/capture.h); then it steps aside and the original shows through.
     const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram) : null;
+    if (this.list && this.comp.follow(this.list.planes, c, c.frame % 30 ? null : this.matcher.memory(c))) this.emit('stage');
     const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale });
     if (this.hdCanvas.hidden === showHd) this.hdCanvas.hidden = !showHd;
     this.rules(); this.emit('frame', c);

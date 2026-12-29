@@ -152,6 +152,14 @@ export async function importTiles(p, blob) {
 function keyMagenta(c) { const cx = c.getContext('2d'), im = cx.getImageData(0, 0, c.width, c.height), d = im.data; for (let i = 0; i < d.length; i += 4) if (Math.hypot(d[i] - 255, d[i + 1], d[i + 2] - 255) < 70) d[i + 3] = 0; cx.putImageData(im, 0, 0); }
 
 /* packs ------------------------------------------------------------------- */
+// Backgrounds in the order in which the recordings first showed them. The player gets the next ones ready early.
+export function storyOrder(p) {
+  const times = new Map(), n = new Map(), segs = p.segs || []; for (const s of p.scenes) for (const h of new Set(s.tiles)) n.set(h, (n.get(h) || 0) + 1);
+  const start = i => { let t = 0, k = i; while (segs[k]?.from >= 0) { k = segs[k].from; t += segs[k].pads.length / 2; } return k * 1e8 + t; };
+  segs.forEach((s, i) => { const at = start(i); for (const [h, f] of Object.entries(s.firsts?.tiles || {})) { const t = at + f; if (!(times.get(h) <= t)) times.set(h, t); } });
+  const when = new Map(p.scenes.map(s => { const own = s.tiles.filter(h => n.get(h) === 1 && times.has(h)), l = own.length ? own : s.tiles.filter(h => times.has(h)); return [s, l.length ? Math.min(...l.map(h => times.get(h))) : Infinity]; }));
+  return [...p.scenes].sort((a, b) => when.get(a) - when.get(b) || 0); // Infinity - Infinity: they stay as they were
+}
 export const doneFrames = o => o.frames.filter(f => f.hd[0]).length;
 // Share of what the recordings showed that has new art, weighted by how much and how often it was on screen.
 export function coverage(p) {
@@ -185,7 +193,7 @@ export async function buildPack(p, { sheets = false } = {}) {
       const e = { pieces: f.pieces, size: f.size, at: [-MARGIN, -MARGIN], colors: f.colors, hd }; if (f.ticks) e.ticks = f.ticks; if (f.loop) e.loop = true; frames.push(e); });
     const e = { id: o.id, name: o.name, frames }; if (o.when) e.when = o.when; json.objects.push(e);
   }
-  for (const s of p.scenes) { if (!s.image) continue; const [b, x] = sheets ? await packedBlob(s.image) : [s.image, 'png'], n = `img/${s.id}.${x}`, e = { id: s.id, name: s.name, plane: s.plane, w: s.w, h: s.h, tiles: s.tiles, map: s.map, colors: s.colors, image: n }, k = sceneScale(s, S); if (k !== S) e.scale = k; if (s.when) e.when = s.when; files[n] = b; json.scenes.push(e); }
+  for (const s of storyOrder(p)) { if (!s.image) continue; const [b, x] = sheets ? await packedBlob(s.image) : [s.image, 'png'], n = `img/${s.id}.${x}`, e = { id: s.id, name: s.name, plane: s.plane, w: s.w, h: s.h, tiles: s.tiles, map: s.map, colors: s.colors, image: n }, k = sceneScale(s, S); if (k !== S) e.scale = k; if (s.when) e.when = s.when; files[n] = b; json.scenes.push(e); }
   const t = p.tiles.filter(t => t.blob);
   if (t.length) { const L = tileLayout(t.length, S), refs = [], list = []; t.forEach((x, i) => { const c = [...Array(16)].map((_, k) => { if (!k || !x.px.includes(k)) return null; const o = (x.pal * 16 + k) * 3; return [0, 1, 2].map(j => x.palette[o + j].toString(16).padStart(2, '0')).join(''); }), key = c.join(); let r = refs.findIndex(q => q.join() === key); if (r < 0) r = refs.push(c) - 1; list.push([x.h, ...L.at(i), r]); }); const [b, x] = await (sheets ? packed : async c => [await toBlob(c), 'png'])(await tileSheet(t, S)); files['img/tiles.' + x] = b; json.tiles = { image: 'img/tiles.' + x, colors: refs, list }; }
   if (fx.length) json.effects = fx;

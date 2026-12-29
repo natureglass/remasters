@@ -1,6 +1,6 @@
 // Reads the capture buffer written by core/capture.inc.
 export const LINES = 240, SLOTS = 42, MAX_SNAPS = 4;
-export const F = { ON: 1, STE: 2, LEFTBLANK: 4, UNSUPPORTED: 1, OVERFLOW: 2 };
+export const F = { ON: 1, STE: 2, LEFTBLANK: 4, UNSUPPORTED: 1, OVERFLOW: 2, PACKED: 4 };
 
 export class Capture {
   constructor(buf, L) {
@@ -17,7 +17,9 @@ export class Capture {
     this.cram = new Uint8Array(buf, L.cram, LINES * 256); // BGRA, 64 colours per palette
   }
   // false when the picture can't be rebuilt and the original must be shown
-  get usable() { return this.flags === 0 && this.w > 0; }
+  get usable() { return !(this.flags & (F.UNSUPPORTED | F.OVERFLOW)) && this.w > 0; }
+  // The Studio only learns from frames without packed copies. That keeps the sheets of a round the same as before.
+  get whole() { return this.flags === 0 && this.w > 0; }
 
   pixel(snap, tile, x, y) {
     const b = this.vram[snap * 0x10000 + tile * 32 + y * 4 + ((x >> 1) ^ 1)];

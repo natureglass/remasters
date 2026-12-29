@@ -60,6 +60,9 @@ export class Matcher {
     const objects = this.objects(c); return { objects, effects: this.effects.frame(c.frame, objects, c.w, c.h), planes: this.planes(c), tiles: this.tileTable(c) };
   }
 
+  // every tile that is in the console's memory now, whether it is on the screen or not
+  memory(c) { const out = new Set(), o = (c.nsnap - 1) * 0x1000; for (let t = 0; t < 0x800; t++) { const a = c.hash[o + t * 2]; if (a) out.add(tileKey(a, c.hash[o + t * 2 + 1])); } return out; }
+
   /* objects ------------------------------------------------------------- */
   objects(c) {
     const spr = c.sprites(), by = new Map(), used = new Set(), out = [];
