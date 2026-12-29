@@ -141,6 +141,7 @@ $('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => e
 $('#save').onclick = guard(async () => { await db.put('states', S.rom.sha, await engine.saveState()); $('#load').disabled = false; toast('Saved. Load brings you back here.'); });
 $('#load').onclick = guard(async () => { const s = await db.get('states', S.rom.sha); if (s) await engine.loadState(s); });
 $('#volume').oninput = e => { engine.setVolume(e.target.value / 100); try { localStorage.volume = e.target.value; } catch { } };
+$('#smooth').onchange = e => { engine.smooth = e.target.checked; keep('smooth', e.target.checked ? '1' : '0'); };
 $('#full').onclick = () => { if (phone) enter(); else ($('#stage').requestFullscreen || $('#stage').webkitRequestFullscreen)?.call($('#stage')); };
 /* The player on a phone: the game and the buttons to play it. It covers the page by itself, so it works in every
    browser; the button in the bar hides the browser as well, where that is possible. */
@@ -154,6 +155,7 @@ const then = f => guard(async () => { $('#sheet').close(); await f(); });
 $('#more').onclick = () => sheet(tidy(S.rom.title), h('button', { onclick: then(() => $('#save').onclick()) }, 'Save this moment'), h('button', { disabled: $('#load').disabled, onclick: then(() => $('#load').onclick()) }, 'Load the saved moment'), h('button', { onclick: then(() => engine.reset()) }, 'Restart the game'), h('button', { onclick: then(leave) }, 'Remasters and other games'));
 $('#set').onclick = () => sheet('Settings', h('label', { class: 'field' }, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 100, value: $('#volume').value, oninput: e => { $('#volume').value = e.target.value; $('#volume').oninput(e); } })),
   h('label', { class: 'field' }, h('span', {}, 'Buttons'), h('select', { onchange: e => { keep('pad', e.target.value); pad(); } }, [['auto', 'Whatever the game was made for'], ['3', 'Three: A B C'], ['6', 'Six: A B C and X Y Z']].map(([v, t]) => h('option', { value: v, selected: saved('pad', 'auto') === v }, t)))),
+  h('label', { class: 'tick' }, 'Smooth motion in HD', h('input', { type: 'checkbox', checked: engine.smooth, onchange: e => { $('#smooth').checked = e.target.checked; $('#smooth').onchange(e); } })),
   navigator.vibrate ? h('label', { class: 'tick' }, 'Vibrate on every press', h('input', { type: 'checkbox', checked: saved('buzz', '1') === '1', onchange: e => { keep('buzz', e.target.checked ? '1' : '0'); pad(); } })) : null);
 $('#wide').onclick = guard(async () => { const page = document.documentElement; if (document.fullscreenElement) return document.exitFullscreen(); if (!page.requestFullscreen) throw new Error('This browser has no full screen. Add the site to your home screen to play without the browser around it.'); await page.requestFullscreen({ navigationUI: 'hide' }); });
 $('#flip').onclick = () => { if (!S.stack.length) return toast('There is no HD version of this game yet.'); setMode(S.mode === 'hd' ? 'classic' : 'hd'); };
@@ -162,6 +164,7 @@ engine.addEventListener('state', () => { $('#pause').textContent = engine.runnin
 engine.addEventListener('size', ({ detail: { w, h: hh } }) => { $('#screen').style.setProperty('--ar', hh > 224 ? '4 / 3' : '10 / 7'); $('#desk').style.setProperty('--ar', hh > 224 ? '4 / 3' : '10 / 7'); $('#pick').width = w; $('#pick').height = hh; });
 engine.addEventListener('stage', () => { try { if (S.rom) localStorage['next:' + S.rom.sha.slice(0, 12)] = JSON.stringify(engine.comp.ahead.known); } catch { } });
 engine.addEventListener('slower', () => phone || toast('This device is a bit slow for full HD, so the picture is now drawn at half the detail.'));
+engine.addEventListener('jumpy', () => { $('#smooth').checked = false; toast('This device is a bit slow for smooth motion, so it is off now. You can switch it on again.'); }); // not remembered: next time it may do
 engine.addEventListener('trouble', e => toast(e.detail, true));
 addEventListener('keydown', e => { if (!S.rom || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { S.auto = engine.running; engine.stop(); keepSram(); } else if (S.auto) engine.play(); });
@@ -174,4 +177,5 @@ let depth = 0; const files = e => e.dataTransfer?.types.includes('Files');
 addEventListener('dragenter', e => { if (files(e)) { depth++; $('#drop').hidden = S.view === 'studio'; } }); addEventListener('dragleave', e => { if (files(e) && --depth <= 0) { depth = 0; $('#drop').hidden = true; } }); addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
 addEventListener('drop', guard(async e => { depth = 0; $('#drop').hidden = true; if (e.defaultPrevented || !files(e)) return; e.preventDefault(); await openFiles([...e.dataTransfer.files]); }));
 try { const v = localStorage.volume; if (v) { $('#volume').value = v; engine.volume = v / 100; } } catch { }
+$('#smooth').checked = engine.smooth = saved('smooth', '1') === '1';
 window.remasters = { engine, studio, state: S, openRom, usePacks, setMode, view };

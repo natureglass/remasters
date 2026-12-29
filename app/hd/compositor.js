@@ -44,7 +44,7 @@ vec4 tinted(vec4 c, uint row, uint cr) {
 
 const SPRITE_VS = `
 precision highp float; precision highp int;
-in vec3 position; in vec4 aRect; in uvec4 aA; in uvec4 aB; in vec4 aC;
+in vec3 position; in vec4 aRect; in uvec4 aA; in uvec4 aB; in vec4 aC; in vec4 aD;
 uniform vec2 uSize;
 flat out uvec4 vA; flat out uvec4 vB; flat out vec4 vC; out vec2 vL; out float vY; flat out vec2 vWH;
 void main() {
@@ -52,6 +52,7 @@ void main() {
   vL = p * aRect.zw; vWH = aRect.zw; vec2 s = aRect.xy + vL;
   if (aA.x == 2u) { vec2 d = (p - 0.5) * aRect.zw; float a = aC.y, c = cos(a), n = sin(a); s = aRect.xy + aRect.zw * 0.5 + vec2(d.x * c - d.y * n, d.x * n + d.y * c); } // a particle, which may be turned
   vY = s.y; vA = aA; vB = aB; vC = aC;
+  s += aD.xy; // smooth motion: drawn on its way, but with the lines of its own place
   gl_Position = vec4(s.x / uSize.x * 2.0 - 1.0, 1.0 - s.y / uSize.y * 2.0, 0.0, 1.0);
 }`;
 // Particles: vA = kind order shape seed, vB = hot, middle and cool colour, vC = age turn priority strength
@@ -85,7 +86,7 @@ const SPRITE_FS = COMMON + FX + `
 flat in uvec4 vA; flat in uvec4 vB; flat in vec4 vC; in vec2 vL; in float vY; flat in vec2 vWH;
 layout(location = 0) out vec4 oColor; layout(location = 1) out vec4 oInfo;
 void main() {
-  int y = int(floor(vY)); if (y < 0 || y >= int(uSize.y)) discard;
+  int y = int(floor(vY)); if (vA.x == 1u) y = clamp(y, 0, int(uSize.y) - 1); if (y < 0 || y >= int(uSize.y)) discard;
   uvec4 L = lineA(y);
   if (vA.x == 0u) { // original sprite: vA = kind attr size row-in-tVis
     ivec2 p = ivec2(floor(vL)), wh = ivec2(int(vA.z >> 2) + 1, int(vA.z & 3u) + 1);
@@ -113,12 +114,21 @@ void main() {
 }`;
 const SCREEN_VS = `in vec3 position; out vec2 vP; uniform vec2 uSize; void main() { vP = vec2(position.x + 0.5, 0.5 - position.y) * uSize; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }`;
 const SCREEN_FS = COMMON + `
-uniform sampler2D tSprites, tInfo; uniform bool uHd; uniform vec4 uShow; uniform vec3 uFade;
+uniform sampler2D tSprites, tInfo; uniform highp sampler2D tWay; uniform bool uWay; uniform bool uHd; uniform vec4 uShow; uniform vec3 uFade;
 in vec2 vP; out vec4 o;
 struct Px { vec4 c; float hi; };
 vec4 art(uvec4 e, vec2 uv, uint cr) { return tinted(textureLod(tAtlas, vec3((vec2(e.rg) + uv) / ${PAGE}.0, float(e.b & 255u)), 0.0), e.a - 1u, cr); }
 Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
-  float px = x - float(shift) + 16.0; int si = int(floor(px / 8.0));
+  uint cr = L.z; // the colours are those of the line on the screen
+  if (uWay && p < 2) { // smooth motion: the layer is on its way, so this spot shows what is a bit further on it
+    vec4 w = texelFetch(tWay, ivec2(0, y), 0); vec2 d = p == 0 ? w.xy : w.zw;
+    if (d.x != 0.0 || d.y != 0.0) {
+      x -= d.x; float sy = float(y) + fy - d.y; int to = int(floor(sy)), k = to; float f = sy - float(to);
+      for (int i = 0; i < 32 && k != y; i++) { bool ok = k >= 0 && k < int(uSize.y); if (ok) { vec4 v = texelFetch(tWay, ivec2(0, k), 0); vec2 e = p == 0 ? v.xy : v.zw; ok = abs(e.x - d.x) + abs(e.y - d.y) < 0.01 && (lineA(k).x & 1u) == 1u; } if (ok) break; k += k < y ? 1 : -1; } // not into a part of the screen that goes its own way
+      fy = k == to ? f : k > to ? 0.0 : 0.999; y = k; L = lineA(y); shift = p == 0 ? lineB(y).x : lineB(y).y;
+    }
+  }
+  float px = clamp(x - float(shift) + 16.0, 0.0, ${SLOTS * 8}.0 - 0.01); int si = int(floor(px / 8.0));
   uint s = texelFetch(tSlots, ivec2(p * ${SLOTS} + si, y), 0).r;
   float fx = px - float(si) * 8.0; uint row = (s >> 16) & 7u;
   bool hf = (s & 0x800u) != 0u, vf = (s & 0x1000u) != 0u;
@@ -128,18 +138,18 @@ Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
     int cell = int(s >> 20);
     vec2 uv = vec2(fx, float(row) + fy); int n = int(s & 0x7ffu) + int(pal) * 2048;
     e = texelFetch(tCells, ivec2(cell & 63, p * 64 + (cell >> 6)), 0); under = (e.b >> 15) == 1u; e.b &= 0x7fffu;
-    if (e.a != 0u) { room = art(e, uv * float(e.b >> 8), L.z); if (!under && k >= 1.0) { r.c = room; return r; } }
+    if (e.a != 0u) { room = art(e, uv * float(e.b >> 8), cr); if (!under && k >= 1.0) { r.c = room; return r; } }
     uvec4 t = texelFetch(tTiles, ivec2(n & 127, (n >> 7) + int(L.y) * 64), 0);
     if (t.a != 0u) {
       float sc = float(t.b >> 8); if (hf) uv.x = 8.0 - uv.x; if (vf) uv.y = 8.0 - uv.y;
-      r.c = art(t, clamp(uv * sc, vec2(0.5), vec2(8.0 * sc - 0.5)), L.z);
+      r.c = art(t, clamp(uv * sc, vec2(0.5), vec2(8.0 * sc - 0.5)), cr);
       if (under) r.c += room * k * (1.0 - r.c.a); else if (e.a != 0u) r.c = mix(r.c, room, k);
       return r;
     }
   }
   int ix = int(floor(fx)), iy = int(row); if (hf) ix = 7 - ix; if (vf) iy = 7 - iy;
   uint c = pix(L.y, s & 0x7ffu, ix, iy);
-  r.c = c == 0u ? vec4(0.0) : vec4(cram(pal * 16u + c, L.z), 1.0);
+  r.c = c == 0u ? vec4(0.0) : vec4(cram(pal * 16u + c, cr), 1.0);
   if (e.a != 0u && !under) r.c = mix(r.c, room, k);
   return r;
 }
@@ -185,14 +195,15 @@ export class Compositor {
       tCells: tex(new Uint16Array(64 * 192 * 4), 64, 192, AI, T.UnsignedShortType, 'RGBA16UI'),
       tTiles: tex(new Uint16Array(128 * 256 * 4), 128, 256, AI, T.UnsignedShortType, 'RGBA16UI'),
       tCram: tex(new Uint8Array(64 * LINES * 4), 64, LINES, T.RGBAFormat, T.UnsignedByteType, 'RGBA8'),
+      tWay: tex(new Float32Array(LINES * 4), 1, LINES, T.RGBAFormat, T.FloatType, 'RGBA32F'),
       tTint: tex(new Float32Array(CRAMS * 2 * REFS * 4), CRAMS * 2, REFS, T.RGBAFormat, T.FloatType, 'RGBA32F'),
     };
-    this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uShow: { value: [1, 1, 1, 1] }, uFade: { value: [1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null } };
+    this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uWay: { value: false }, uShow: { value: [1, 1, 1, 1] }, uFade: { value: [1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null } };
     for (const k in this.t) this.u[k] = { value: this.t[k] };
     this.cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const MAX = 1400, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1);
     g.setAttribute('position', q.getAttribute('position')); g.setIndex(q.getIndex());
-    this.inst = { aRect: new Float32Array(MAX * 4), aA: new Uint32Array(MAX * 4), aB: new Uint32Array(MAX * 4), aC: new Float32Array(MAX * 4) };
+    this.inst = { aRect: new Float32Array(MAX * 4), aA: new Uint32Array(MAX * 4), aB: new Uint32Array(MAX * 4), aC: new Float32Array(MAX * 4), aD: new Float32Array(MAX * 4) };
     for (const k in this.inst) { const a = new T.InstancedBufferAttribute(this.inst[k], 4); g.setAttribute(k, a); }
     this.geo = g; this.MAX = MAX;
     const mat = (vs, fs, blend) => new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: this.u, depthTest: false, depthWrite: false, transparent: blend, blending: blend ? T.CustomBlending : T.NoBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor, premultipliedAlpha: true });
@@ -316,10 +327,11 @@ export class Compositor {
 
   /* frame --------------------------------------------------------------- */
   // list: result of Matcher.frame, or null to redraw the original
-  render(c, matcher, list, { scale = this.scale, show = [1, 1, 1, 1], highlight = null } = {}) {
+  render(c, matcher, list, { scale = this.scale, show = [1, 1, 1, 1], highlight = null, way = null } = {}) {
     const t = this.t, up = k => { t[k].needsUpdate = true; };
     t.tVram.image.data = c.vram; up('tVram'); t.tLines.image.data = c.lines; up('tLines');
     t.tSlots.image.data = c.slots; up('tSlots'); t.tCram.image.data = c.cram; up('tCram');
+    this.u.uWay.value = !!way?.line; if (way?.line) { t.tWay.image.data = way.line; up('tWay'); }
     const rows = this.tintRows; rows.clear();
     const crams = Math.min(CRAMS, c.ncram), tt = t.tTint.image.data;
     const tintRow = (ref, pal) => { const k = ref * 4 + pal; let r = rows.get(k); if (r === undefined) { r = rows.size; if (r >= REFS) return 0; rows.set(k, r); for (let i = 0; i < crams; i++) tint(matcher.refs[ref], c.cram, (i * 64 + pal * 16) * 4, tt, (r * CRAMS + i) * 8); } return r; };
@@ -339,12 +351,12 @@ export class Compositor {
     for (const o of list?.objects || []) if (o.pic >= 0 && !o.F.hide) quads.push({ order: o.order, o });
     for (const f of list?.effects || []) quads.push({ order: f.order + (f.back ? 0.5 : 0), f });
     quads.sort((p, q) => q.order - p.order || (p.f ? 1 : 0) - (q.f ? 1 : 0) || (p.o ? 1 : 0) - (q.o ? 1 : 0));
-    const { aRect: R, aA: A, aB: B, aC: C } = this.inst; let n = 0;
+    const { aRect: R, aA: A, aB: B, aC: C, aD: D } = this.inst; let n = 0; D.fill(0);
     for (const q of quads) { if (n >= this.MAX) break; const i = n * 4;
       if (q.f) { const f = q.f; R.set([f.x - f.w / 2, f.y - f.h / 2, f.w, f.h], i); A.set([2, f.order, f.shape, f.seed], i); B.set([f.c[0], f.c[1], f.c[2], Math.round((f.even || 0) * 255)], i); C.set([f.age, f.turn, f.prio, f.k], i); }
-      else if (!q.o) { R.set([(q.a >>> 16) - 128, q.y, ((q.size >> 2) + 1) * 8, ((q.size & 3) + 1) * 8], i); A.set([0, q.a & 0xffff, q.size, q.n], i); C.set([0, 0, 0, 0], i); }
+      else if (!q.o) { R.set([(q.a >>> 16) - 128, q.y, ((q.size >> 2) + 1) * 8, ((q.size & 3) + 1) * 8], i); A.set([0, q.a & 0xffff, q.size, q.n], i); C.set([0, 0, 0, 0], i); if (way) { D[i] = way.spr[q.order * 2]; D[i + 1] = way.spr[q.order * 2 + 1]; } }
       else { const o = q.o, F = o.F, h = F.hd[o.pic], w = h.w / h.scale, hh = h.h / h.scale, [W, H] = F.frame.size, [ax, ay] = F.frame.at, fx = o.fl & 1, fy = o.fl >> 1;
-        R.set([o.x + (fx ? W - ax - w : ax), o.y + (fy ? H - ay - hh : ay), w, hh], i); A.set([1, o.order, h.page, tintRow(F.ref, o.pal)], i); B.set([h.x, h.y, h.w, h.h], i); C.set([fx, fy, o.prio, 0], i); }
+        R.set([o.x + (fx ? W - ax - w : ax), o.y + (fy ? H - ay - hh : ay), w, hh], i); A.set([1, o.order, h.page, tintRow(F.ref, o.pal)], i); B.set([h.x, h.y, h.w, h.h], i); C.set([fx, fy, o.prio, 0], i); D[i] = o.dx || 0; D[i + 1] = o.dy || 0; }
       n++; }
     this.geo.instanceCount = n; for (const k in this.inst) this.geo.getAttribute(k).needsUpdate = true;
 

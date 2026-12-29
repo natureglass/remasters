@@ -11,7 +11,7 @@ export class Engine extends EventTarget {
   constructor(classic, hd) {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
     this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
-    this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
+    this.smooth = true; this.way = null; this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
@@ -33,7 +33,7 @@ export class Engine extends EventTarget {
     await this.calm(); await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
   }
   play() { if (this.running || !this.loaded || this.going) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
-  async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); this.emit('state'); }
+  async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); if (this.way) { this.way = null; if (this.cap) this.show(this.cap, this.ram, true); } /* a paused picture has everything in its place */ this.emit('state'); }
   toggle() { return this.running ? this.stop() : this.play(); }
 
   tick(t) {
@@ -41,7 +41,8 @@ export class Engine extends EventTarget {
     const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 1 / this.hz; this.last = t;
     this.dts.push(dt); if (this.dts.length > 40) this.dts.shift();
     // too slow for full HD: draw at half the detail rather than stutter
-    if (this.mode !== 'classic' && this.scale > 2 && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.lag = 0; this.emit('slower'); } } else this.lag = 0;
+    // Still too slow after that: do without smooth motion too.
+    if (this.mode !== 'classic' && (this.scale > 2 || this.smooth) && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.lag = 0; if (this.scale > 2) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } else { this.smooth = false; this.emit('jumpy'); } } } else this.lag = 0;
     if (this.pending) { this.acc += dt * this.hz; this.acc = Math.min(this.acc, 3); return; }
     const mid = [...this.dts].sort((a, b) => a - b)[this.dts.length >> 1]; // on a matching display, one frame per refresh
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
@@ -49,9 +50,10 @@ export class Engine extends EventTarget {
   }
   // play: button presses from a recording instead of the player's
   async advance(n = 1, play = null) {
-    if (!play && this.reel) play = await this.reeling(n); const pads = play || Array.from({ length: n }, () => this.input.read());
+    let next = null; if (!play && this.reel) { play = await this.reeling(n); const { rec, at } = this.reel || {}; if (rec) next = Array.from({ length: 6 }, (_, i) => [rec.pads[(at + i) * 2] || 0, rec.pads[(at + i) * 2 + 1] || 0]); } const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
-    const back = this.spare(); const { cap, audio, ram } = await this.call('run', { pads, back, ram: needRam, replay: !!play }, back ? [back] : []);
+    const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next }, back ? [back] : []);
+    if (slow && smooth) { this.smooth = false; this.emit('jumpy'); } this.way = smooth && this.running ? way : null;
     if (this.running && !this.reel) this.out.port.postMessage(audio, [audio.buffer]);
     this.show(cap, ram);
   }
@@ -69,9 +71,9 @@ export class Engine extends EventTarget {
     this.cx.putImageData(this.img, 0, 0);
     // The HD canvas lies on top of the original one. A few frames can't be rebuilt
     // (see core/capture.h); then it steps aside and the original shows through.
-    const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram) : null;
+    const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram, this.way) : null;
     if (this.list && this.comp.follow(this.list.planes, c, c.frame % 30 ? null : this.matcher.memory(c))) this.emit('stage');
-    const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale });
+    const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way });
     if (this.hdCanvas.hidden === showHd) this.hdCanvas.hidden = !showHd;
     this.rules(); this.emit('frame', c);
   }

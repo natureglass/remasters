@@ -23,6 +23,16 @@ Backgrounds are too large to keep all of them in graphics memory, and loading on
 - `compositor.js` cuts backgrounds into squares of 341 pixels, 36 to a page of 2048 x 2048. A page takes 16 MB. Computers use up to 16 pages for backgrounds, phones 6.
 - When a background is still late, the original shows and the art blends in over 9 frames.
 
+## Smooth motion
+
+Many games move things every second or third frame only. Xenon 2 does it every third: a bullet stands still for three frames and then jumps 9 pixels. In HD such things glide (`app/motion.js`).
+
+- **Looking ahead.** Once a frame is on its way to the page, the worker copies the machine (`mark`), plays 6 frames with the buttons that are pressed now, notes where every sprite and every line of both layers goes, and puts the machine back (`recall`). Nothing of that reaches the game, its sound or the recording. It takes about 5 ms, and is done again when the next moves are no longer in sight, or when other buttons are pressed.
+- **On its way.** For each sprite and layer, `Motion` knows how long ago it moved and when and where it moves next, so it is drawn that far along. When the next frame shows it at its new place, it is already there. The controls get no delay, because the game itself isn't held back.
+- **Who is who.** Sprites are followed from frame to frame by size, place, order and the way they moved before. An object goes as one, the way most of its sprites go. Something that appears, or moves more than 32 pixels, is not smoothed. Poses change as in the original.
+- **Drawing.** Sprites and HD pictures are shifted, effects follow the smoothed place, and each line of a layer is read a bit further on. At the edge of the screen that repeats a line for one or two frames.
+- **Off by itself.** Games that move everything on every frame need none of this, and then it looks ahead only now and then. On a device that is too slow it switches itself off. A paused picture and Classic show everything in its exact place.
+
 ## Known limits
 
 - Games that draw characters into the background instead of using sprites can't have them replaced as objects.

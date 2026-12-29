@@ -34,7 +34,7 @@ export class Effects {
   follow(now, objects) {
     const old = this.tracks, next = [];
     for (const o of objects) {
-      const { fx } = o.F; if (!fx) continue; const uid = o.F.rank + '/' + fx.map(f => f.group).join(); const [W, H] = o.F.frame.size, [mx, my] = o.F.mid || [W / 2, H / 2], x = o.x + (o.fl & 1 ? W - mx : mx), y = o.y + (o.fl & 2 ? H - my : my); let t = null, d = 40;
+      const { fx } = o.F; if (!fx) continue; const uid = o.F.rank + '/' + fx.map(f => f.group).join(); const [W, H] = o.F.frame.size, [mx, my] = o.F.mid || [W / 2, H / 2], x = o.x + (o.dx || 0) + (o.fl & 1 ? W - mx : mx), y = o.y + (o.dy || 0) + (o.fl & 2 ? H - my : my); let t = null, d = 40;
       for (const q of old) if (!q.taken && q.uid === uid) { const n = now - q.seen, e = Math.hypot(q.x + q.vx * n - x, q.y + q.vy * n - y); if (e < d) { d = e; t = q; } }
       if (!t) { t = { uid, fx, x, y, vx: 0, vy: 0, born: now, seen: now, seed: this.count = (this.count || 0) + 1, fresh: true }; }
       else { const n = Math.max(1, now - t.seen); t.px = t.x; t.py = t.y; t.vx += ((x - t.x) / n - t.vx) * 0.5; t.vy += ((y - t.y) / n - t.vy) * 0.5; t.fresh = false; }

@@ -30,7 +30,7 @@ typedef struct {
   uint16 ashift, bshift, a0, a1, w0, w1;
   uint16 maskorder;
   uint16 blank0, blank1; /* pixels blanked by a mid-line display switch */
-  uint16 pad[3];
+  uint16 scroll[3]; /* how far planes A and B are scrolled: across | low 6 bits of down << 10, twice, then the high bits of down, and bit 15 when columns scroll by themselves */
 } cap_line_t;
 
 typedef struct {

@@ -49,7 +49,7 @@ footer a { margin-right: 1rem; }
 #desk { margin: .8rem auto 0; display: flex; flex-wrap: wrap; gap: .7rem 1.2rem; align-items: center; width: min(100%, calc((100dvh - 215px) * var(--ar, 10 / 7))); min-width: min(100%, 34rem); }
 #lever { display: grid; grid-template-columns: 1fr auto 1fr; background: var(--deck); padding: 5px; border-radius: 8px; min-width: 19rem; } #lever button { background: none; color: #d5dae1; min-height: 46px; border-radius: 5px; font-weight: 700; font-stretch: 112%; padding: 0 1.1rem; }
 #lever button:hover:not(:disabled) { color: #fff; } #lever [data-mode=classic][aria-checked=true] { background: var(--then); color: #fff; } #lever [data-mode=hd][aria-checked=true] { background: var(--now); color: #1d2430; } #lever [data-mode=split][aria-checked=true] { background: linear-gradient(90deg, var(--then) 50%, var(--now) 50%); color: #fff; text-shadow: 0 0 5px #000, 0 0 2px #000; }
-.tools { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; } .tools button { padding: 0 .75rem; } .vol { display: flex; align-items: center; gap: .5rem; padding: 0 .5rem; font-size: .92rem; } .vol input { width: 6rem; } #hint { flex-basis: 100%; font-size: .9rem; color: var(--soft); }
+.tools { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; } .tools button { padding: 0 .75rem; } .vol { display: flex; align-items: center; gap: .5rem; padding: 0 .5rem; font-size: .92rem; } .vol input[type=range] { width: 6rem; } #hint { flex-basis: 100%; font-size: .9rem; color: var(--soft); }
 #pad, #bar, .phone { display: none; }
 
 aside { background: var(--sheet); padding: 1.25rem 1.35rem 2rem; min-height: calc(100dvh - 8rem); }

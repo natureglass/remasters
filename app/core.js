@@ -72,6 +72,12 @@ export async function createCore(wasm) {
       const m = moments, live = track(m); m.pages.forEach((p, i) => { if (differs(live, p, m.last[i], 0)) m.last[i] = live.slice(p, p + PAGE); }); return m.last.slice();
     },
     restore(s) { const m = moments, live = track(m); m.pages.forEach((p, i) => { const w = s[i] || m.base.subarray(m.at.get(p), m.at.get(p) + PAGE); live.set(w, p); m.last[i] = s[i] || w.slice(); }); },
+    // A quick look ahead: recall() goes back to where mark() was, as if nothing happened. There is one such moment.
+    mark() {
+      const m = moments, live = new Uint8Array(m.words().buffer); if (!m.runs) { m.runs = []; let from = -1, to = -1; for (const p of [...m.at.keys()].map(p => p * 4)) { if (p !== to) { if (from >= 0) m.runs.push([from, to]); from = p; } to = p + PAGE * 4; } m.runs.push([from, to]); const c = [layout.base, layout.base + layout.size]; m.runs.push(c); m.copy = new Uint8Array(m.runs.reduce((n, [a, b]) => n + b - a, 0)); }
+      let o = 0; for (const [a, b] of m.runs) { m.copy.set(live.subarray(a, b), o); o += b - a; }
+    },
+    recall() { const m = moments, live = new Uint8Array(m.words().buffer); let o = 0; for (const [a, b] of m.runs) { live.set(m.copy.subarray(o, o + b - a), a); o += b - a; } },
     // Which parts of the cartridge the game has used so far, one byte per word: 1 program, 2 data, 4 video, 8 sound.
     log(mode) { x.rm_log(mode); },
     forget() { mem().fill(0, x.rm_mem(10), x.rm_mem(10) + x.rm_mem(11)); },

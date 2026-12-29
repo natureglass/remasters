@@ -197,6 +197,12 @@ static void capture_line(int line)
     }
     capture_plane(line, CAP_B, xs >> 16, 0, wide, vs, ntbb);
     L->bshift = (xs >> 16) & 0x0F;
+    {
+      uint32 v = *(uint32 *)&vsram[0], va = v & 0x7ff, vb = (v >> 16) & 0x7ff;
+      L->scroll[0] = (xs & 0x3ff) | ((va & 0x3f) << 10);
+      L->scroll[1] = ((xs >> 16) & 0x3ff) | ((vb & 0x3f) << 10);
+      L->scroll[2] = (va >> 6) | ((vb >> 6) << 5) | (vs ? 0x8000 : 0);
+    }
   }
 
   /* sprites, with the per-line limits and masking already applied */
