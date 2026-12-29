@@ -17,11 +17,12 @@ const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effect
 export class Studio {
   constructor(engine, { root, refresh, hd, playing }) {
     this.playing = playing; // the remaster that is on in the player
-    this.e = engine; this.hd = hd; this.root = root; this.refresh = async () => { await refresh(); this.tune(); }; /* settings that changed during the loading */ this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
+    this.e = engine; this.hd = hd; this.root = root; this.held = 0; this.refresh = async () => { this.held++; try { await refresh(); } finally { this.held--; } this.tune(); }; /* settings that changed during the loading */ this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
     engine.addEventListener('frame', () => { if (this.on) this.outline(); });
     engine.addEventListener('loop', () => { if (this.on) this.draw(); }); engine.addEventListener('frame', () => { if (this.on && engine.reel) this.watch(); });
-    setInterval(() => { if (this.on && this.p) this.collectPlay().catch(e => console.error(e)); }, 4000);
-    engine.addEventListener('state', () => { if (this.on) { $('#screen').classList.toggle('picking', !engine.running); this.outline(); } });
+    setInterval(() => { if (this.on && this.p) this.collectPlay()?.catch(e => console.error(e)); }, 4000);
+    root.addEventListener('pointerdown', () => { this.pressed = true; }); for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { this.pressed = false; }, true);
+    engine.addEventListener('state', () => { if (this.on) { $('#screen').classList.toggle('picking', !engine.running); this.outline(); this.sortNow(); } });
     $('#screen').addEventListener('pointerdown', e => { if (this.on && !engine.running && !e.target.closest('#split')) this.pick(e); });
     const s = $('#screen'); s.addEventListener('dragover', e => { if (this.on && this.sel) { e.preventDefault(); s.classList.add('over'); } }); s.addEventListener('dragleave', () => s.classList.remove('over'));
     s.addEventListener('drop', guard(async e => { s.classList.remove('over'); const f = e.dataTransfer.files; if (!this.on || !this.sel || f.length !== 1 || !f[0].type.startsWith('image/') || this.known(f[0].name)) return; e.preventDefault(); await this.putPicture(this.sel.f, 0, f[0]); }));
@@ -30,8 +31,10 @@ export class Studio {
     await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? P.tidyEffects(was) : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
     this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index();
   }
-  active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) this.collectPlay().catch(e => console.error(e)); }
-  async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } if (part(step)) { await this.collectPlay(); await this.gather(); } this.step = step; this.draw(); this.outline(); }
+  active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
+  async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.sortNow(); }
+  // what was played gets its place as soon as the game is paused, on the pages that show it
+  sortNow() { if (this.on && this.p && part(this.step) && !this.e.running) this.gather()?.catch(e => { console.error(e); toast(e.message || String(e), true); }); }
   async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
 
   // The project is separate from the remaster that is on. Without its art in the project, a saved file would lack it.
@@ -45,13 +48,14 @@ export class Studio {
     if (this.p !== p) return; this.sel = null; this.changed(true); toast(`${o.name} is in your project now, with ${P.contents(p)}.`);
   }
   otherCard() {
-    const o = this.busy || this.run ? null : this.other(); if (!o) return ''; const own = P.contents(this.p);
+    const o = this.busy || this.waiting || this.run ? null : this.other(); if (!o) return ''; const own = P.contents(this.p);
     return h('div', { class: 'ready' }, h('h2', {}, `Do you want to change ${o.name}?`), h('p', {}, `You are playing it, but its art is not in your Studio project. ${own === 'nothing yet' ? '' : `Your project holds ${own}, and that stays. `}Put it in your project to change it and to save a complete remaster.`),
       h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(() => this.takeOver(o)) }, `Change ${o.name}`), h('button', { onclick: () => { this.p.apart = o.id.replace(/^mine:/, ''); this.changed(); } }, 'Make my own instead')));
   }
 
   // call after every change
-  changed(art) { clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); if (art) { this.index(); clearTimeout(this.artTimer); this.artTimer = setTimeout(guard(() => this.refresh()), 60); } clearTimeout(this.drawTimer); this.drawTimer = setTimeout(() => this.draw(), 0); }
+  save() { clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); }
+  changed(art) { this.save(); if (art) { this.index(); clearTimeout(this.artTimer); this.artTimer = setTimeout(guard(() => this.refresh()), 60); } clearTimeout(this.drawTimer); this.drawTimer = setTimeout(() => this.draw(), 0); }
   async flush() { clearTimeout(this.timer); if (!this.p || this.timer === undefined) return; this.timer = undefined; try { await db.put('projects', this.p.rom.sha256, this.p); } catch { toast('This browser is out of space, so the project was not saved here. Use "Save project file" under Finish.', true); } }
 
   /* finding things on the screen ------------------------------------------- */
@@ -75,7 +79,7 @@ export class Studio {
   /* files ----------------------------------------------------------------------- */
   known(name) { if (P.pageOf(this.p, name)) return true; const id = name.replace(/\.[^.]+$/, '').replace(/ ?\(\d+\)$/, ''); return id === 'tiles' || this.p.objects.some(o => o.id === id) || this.p.scenes.some(s => s.id === id); }
   // Holds the game while there is work to do: that is many times faster.
-  async still(f) { const on = this.e.running; await this.e.stop(); try { return await f(); } finally { if (on && this.on) this.e.play(); } }
+  async still(f) { const on = this.e.running; this.held++; await this.e.stop(); try { return await f(); } finally { this.held--; if (on && this.on) this.e.play(); } }
   async take(files) {
     if (files.length === 1 && /\.zip$/i.test(files[0].name)) {
       const b = new Uint8Array(await files[0].arrayBuffer()); const pr = (() => { try { return P.openProject(b); } catch { return null; } })(); if (pr) { await this.useProject(pr); return true; }
@@ -100,9 +104,9 @@ export class Studio {
   draw() {
     if (!this.on || !this.p) return; const r = this.root, parts = () => [...r.querySelectorAll('button, input, select, textarea')], a = document.activeElement, was = r.contains(a) ? parts().indexOf(a) : -1, typed = was >= 0 && 'value' in a && a.type !== 'file' ? a.value : null, step = this.drawn; this.drawn = this.step;
     r.replaceChildren(
-      h('div', { class: 'steps' }, STEPS.map(([k, n]) => h('button', { 'aria-pressed': String(this.step === k || (k === 'sheets' && part(this.step))), disabled: !!this.busy, onclick: guard(() => this.go(k)) }, n))),
-      !this.busy && part(this.step) && this.p.objects.length ? h('div', { class: 'parts' }, PARTS.map(([k, n]) => h('button', { class: 'link', 'aria-pressed': String(this.step === k), onclick: guard(() => this.go(k)) }, n))) : '',
-      this.otherCard(), h('div', { class: 'panel' }, this.busy ? this.explorePanel() : this[this.step + 'Panel']()));
+      h('div', { class: 'steps' }, STEPS.map(([k, n]) => h('button', { 'aria-pressed': String(this.step === k || (k === 'sheets' && part(this.step))), disabled: !!(this.busy || this.waiting), onclick: guard(() => this.go(k)) }, n))),
+      !this.busy && !this.waiting && part(this.step) && this.p.objects.length ? h('div', { class: 'parts' }, PARTS.map(([k, n]) => h('button', { class: 'link', 'aria-pressed': String(this.step === k), onclick: guard(() => this.go(k)) }, n))) : '',
+      this.busy || this.waiting ? '' : this.note(), this.otherCard(), h('div', { class: 'panel' }, this.busy || this.waiting ? this.explorePanel() : this[this.step + 'Panel']()));
     // keep the keyboard where it was, with anything typed since
     const b = was >= 0 && step === this.step ? parts()[was] : null; if (b && b.tagName === a.tagName && b.type === a.type) { if (typed !== null && a.tagName !== 'BUTTON' && b.type !== 'checkbox' && b.tagName !== 'SELECT') b.value = typed; b.focus({ preventScroll: true }); }
   }
@@ -179,7 +183,7 @@ export class Studio {
     if (off) return [say('This game already has official sheets. Load them first under Explore. After that, you can share anything you found that isn\'t on them yet.')];
     if (s && !(more > 0)) return [say('You have all the official sheets of this game. When you find something that isn\'t on them yet, you can add it for everybody here.')];
     return [say(s ? `You found ${more} ${more === 1 ? 'sheet' : 'sheets'} full of things that aren't on the official sheets yet. Save the new list and add it on GitHub: the official sheets stay as they are, and yours come after them.` : 'Nobody has shared this game yet. Save a starter and add it on GitHub, and your sheets become the official ones: everybody who paints this game will have the same. It is a list of what is in the game, as text and without any graphics.'),
-      h('div', { class: 'row' }, h('button', { onclick: guard(async () => { if (!m.author) throw new Error('Add your name first. It becomes part of the file.'); await this.collectPlay(); await this.gather(); if (!p.pages?.length) throw new Error('Explore the game first.'); const by = p.set?.author, j = makeStarter(p, { game: p.rom.title, author: by && !by.split(', ').includes(m.author) ? `${by}, ${m.author}` : m.author, ...(p.set?.about ? { about: p.set.about } : {}) }); download('starter.json', JSON.stringify(j)); toast(`Saved, with ${j.sheets.length} sheets.`); }) }, 'Save starter'), h('a', { href: `${CONFIG.packsUrl}/upload/main/${s ? s.path.split('/').slice(0, -1).join('/') : 'starters/' + P.slug(p.rom.title)}`, target: '_blank', rel: 'noopener' }, 'Add it on GitHub'))];
+      h('div', { class: 'row' }, h('button', { onclick: guard(async () => { if (!m.author) throw new Error('Add your name first. It becomes part of the file.'); await this.settle(); if (!p.pages?.length) throw new Error('Explore the game first.'); const by = p.set?.author, j = makeStarter(p, { game: p.rom.title, author: by && !by.split(', ').includes(m.author) ? `${by}, ${m.author}` : m.author, ...(p.set?.about ? { about: p.set.about } : {}) }); download('starter.json', JSON.stringify(j)); toast(`Saved, with ${j.sheets.length} sheets.`); }) }, 'Save starter'), h('a', { href: `${CONFIG.packsUrl}/upload/main/${s ? s.path.split('/').slice(0, -1).join('/') : 'starters/' + P.slug(p.rom.title)}`, target: '_blank', rel: 'noopener' }, 'Add it on GitHub'))];
   }
   packPanel() {
     if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));

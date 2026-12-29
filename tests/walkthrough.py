@@ -46,6 +46,14 @@ with sync_playwright() as p:
     # the list of extra sheets, for something outside the set
     kept = ev("(() => { const g = remasters.studio.p.pages[0]; const was = g.name; g.name = 'extra-' + was; remasters.studio.step = 'sheets'; remasters.studio.draw(); return was; })()"); pg.wait_for_timeout(200)
     ok('extra sheets are listed', ev("[...document.querySelectorAll('.panel h3')].some(e => e.textContent === 'Extra sheets' && e.parentNode.querySelectorAll('h3 ~ details').length)")); ev("n => { remasters.studio.p.pages[0].name = n; remasters.studio.step = 'objects'; remasters.studio.draw(); }", kept)
+    # playing on while the Studio is open: sorted out once, next to everything else
+    ev("(async () => { const s = remasters.studio, e = remasters.engine, c = s.sort.bind(s); window.sorts = 0; s.sort = () => { const f = s.leader; if (f && !f.counted) { f.counted = 1; const g = f.collect.bind(f); f.collect = l => { sorts++; return g(l); }; } return c(); }; await s.sorting; await e.stop(); await e.reset(); for (let i = 0; i < 4000; i += 20) await e.call('run', { pads: Array.from({ length: 20 }, (_, k) => { const t = i + k; return [(t > 170 && t < 176) || (t > 306 && t < 312) ? 128 : t > 500 ? 8 | (t % 90 < 30 ? 32 : 0) | (t % 70 < 9 ? 64 : 0) : 0, 0]; }) }); await e.refresh(); })()")
+    for q in ('Effects', 'Backgrounds', 'Objects', 'Sheets', 'Objects'):
+        ev("performance.clearMarks()"); w = ev("async q => { const t = performance.now(); [...document.querySelectorAll('.parts button')].find(b => b.textContent === q).click(); await new Promise(y => setTimeout(y)); return [document.querySelector('.parts [aria-pressed=true]')?.textContent, performance.now() - t]; }", q)
+        if w[0] != q or w[1] > 900: break
+    ok('pages open at once while the Studio goes through what was played', w[0] == q and w[1] < 900, w); ok('and it finishes', until("!remasters.studio.sorting", 90000)); n = ev('sorts')
+    for q in ('Effects', 'Objects', 'Sheets', 'Objects'): pg.click(f'.parts >> text={q}'); pg.wait_for_timeout(150)
+    ok('without doing it twice', n <= 1 and ev('sorts') == n and not ev('!!remasters.studio.sorting'), (n, ev('sorts')))
     # effects
     until("remasters.studio.sel"); base = ev("remasters.engine.stack.length"); pg.click('text=Add an explosion'); ok('an effect plays its moment over and over', until("remasters.engine.reel && remasters.engine.running", 60000)); at = [ev("remasters.engine.reel.at")]; back = 0
     for _ in range(80):

@@ -19,7 +19,7 @@ export class Finder extends EventTarget {
   reset() { const k = this.known; this.nodes = new Map(); this.keys = new Set(k?.keys); this.places = new Set(k?.places); this.visited = new Map(k?.visited); this.sprites = [...this.keys].filter(k => typeof k === 'string').length; }
   async helper(i) { this.helpers[i] ??= (() => { const w = this.make(); w.listen(m => this.hear(m)); return { w, ready: w.call('open', { wasm: this.wasm, rom: this.rom, region: this.region, known: this.known, main: i === 0 }) }; })(); await this.helpers[i].ready; return this.helpers[i].w; }
   hear(m) {
-    if (m.node) { (this.lanes[m.lane] ??= []).push(m.node); this.node(m.node); if (m.node.user) this.news = true; } if (m.frames !== undefined && this.at) this.at[m.lane] = m.frames; if (m.attempt) this.curve.push(this.sprites); if (m.map) this.map.merge(m.map);
+    if (m.node) { (this.lanes[m.lane] ??= []).push(m.node); this.node(m.node); if (m.node.user && this.nodes.get(m.node.id).good) this.news = true; /* only when it shows something new */ } if (m.frames !== undefined && this.at) this.at[m.lane] = m.frames; if (m.attempt) this.curve.push(this.sprites); if (m.map) this.map.merge(m.map);
     if (m.picture) this.dispatchEvent(new CustomEvent('picture', { detail: m.picture })); if (m.progress !== undefined) this.dispatchEvent(new CustomEvent('progress', { detail: m.progress }));
     if (!this.told) this.told = setTimeout(() => { this.told = null; this.dispatchEvent(new Event('change')); }, 250);
   }
