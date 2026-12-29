@@ -11,7 +11,7 @@ export class Engine extends EventTarget {
   constructor(classic, hd) {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
     this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) this.matcher.effects.budget = 280; /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
-    this.calls = new Map(); this.seq = 0; this.scale = 4;
+    this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
@@ -30,9 +30,9 @@ export class Engine extends EventTarget {
   call(job, data = {}, transfer = [], progress) { const id = ++this.seq; return new Promise((yes, no) => { this.calls.set(id, { yes, no, progress }); this.worker.postMessage({ id, job, ...data }, transfer); }); }
 
   async start(rom, region = 0) {
-    this.unloop(); await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
+    await this.calm(); await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
   }
-  play() { if (this.running || !this.loaded) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
+  play() { if (this.running || !this.loaded || this.going) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
   async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); this.emit('state'); }
   toggle() { return this.running ? this.stop() : this.play(); }
 
@@ -51,11 +51,13 @@ export class Engine extends EventTarget {
   async advance(n = 1, play = null) {
     if (!play && this.reel) play = await this.reeling(n); const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
-    const { cap, audio, ram } = await this.call('run', { pads, back: this.back, ram: needRam, replay: !!play }, this.back ? [this.back] : []);
+    const back = this.spare(); const { cap, audio, ram } = await this.call('run', { pads, back, ram: needRam, replay: !!play }, back ? [back] : []);
     if (this.running && !this.reel) this.out.port.postMessage(audio, [audio.buffer]);
     this.show(cap, ram);
   }
-  async step() { await this.stop(); await this.advance(1); }
+  // the picture before the last one, for the worker to use again: given away once
+  spare() { const b = this.back; this.back = null; return b; }
+  async step() { await this.stop(); if (this.pending || this.going) return; this.pending = this.advance(1).finally(() => { this.pending = null; }); return this.pending; }
   async refresh() { if (this.loaded && !this.running) { await this.pending; if (this.cap) this.show(this.cap, this.ram, true); } }
 
   show(buf, ram, again) {
@@ -93,18 +95,27 @@ export class Engine extends EventTarget {
   }
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.music.forEach(t => { t.el.volume = Math.min(1, (t.m.volume ?? 1) * v); }); }
   async saveState() { return this.call('save'); }
-  async loadState(state) { this.unloop(); await this.pending; await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
+  async loadState(state) { await this.calm(); await this.pending; await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
+  async reset() { await this.calm(); await this.pending; await this.call('reset'); this.matcher.reset(); }
+  // A trip to another moment has the game to itself. Of several, the last one counts. True when it got there.
+  async trip(f) {
+    const n = ++this.trips; while (this.going) await this.going.catch(() => {}); if (n !== this.trips) return false;
+    const go = this.going = (async () => { await this.stop(); await this.pending; await f(); })(); try { await go; } finally { this.going = null; } return n === this.trips;
+  }
+  async calm() { this.unloop(); this.trips++; while (this.going) await this.going.catch(() => {}); }
   // Shows a moment of a recording: goes there from power-on and stops. Playing goes on from there.
-  async jump(rec, to, lit) { this.unloop(); await this.stop(); await this.pending; const at = Math.max(0, to - 1); await this.call('jump', { rec, to: at }); this.matcher.reset(); this.out.port.postMessage('clear'); for (const f of [at, to]) await this.advance(1, [[rec.pads[f * 2] || 0, rec.pads[f * 2 + 1] || 0]]);
+  jump(rec, to, lit) { this.unloop(); return this.trip(() => this.travel(rec, to, lit)); }
+  async travel(rec, to, lit) { const at = Math.max(0, to - 1); await this.call('jump', { rec, to: at }); this.matcher.reset(); this.out.port.postMessage('clear'); for (const f of [at, to]) await this.advance(1, [[rec.pads[f * 2] || 0, rec.pads[f * 2 + 1] || 0]]);
     if (lit) for (let f = to + 1; f < to + 120 && Math.max(...this.c.palette(112)) < 90; f++) await this.advance(1, [[rec.pads[f * 2] || 0, rec.pads[f * 2 + 1] || 0]]); /* on through a fade */ }
   // Plays a piece of a recording over and over, without sound. When it stops, the player takes over from there.
   // lit: start after a fade, when the picture is bright.
   async loop(rec, from, to, lit) {
-    await this.jump(rec, from); let at = from + 1; if (lit) for (let i = 0; i < 240 && Math.max(...this.c.palette(112)) < 200; i++) await this.advance(1, [[rec.pads[at * 2] || 0, rec.pads[at++ * 2 + 1] || 0]]);
-    await this.call('hold'); this.matcher.reset(); this.reel = { rec, from: at, to: at + to - from, at }; this.play(); this.emit('loop');
+    this.unloop(); let at = from + 1; if (!await this.trip(async () => { await this.travel(rec, from); if (lit) for (let i = 0; i < 240 && Math.max(...this.c.palette(112)) < 200; i++) await this.advance(1, [[rec.pads[at * 2] || 0, rec.pads[at++ * 2 + 1] || 0]]);
+      await this.call('hold'); })) return false;
+    this.matcher.reset(); this.reel = { rec, from: at, to: at + to - from, at }; this.play(); this.emit('loop'); return true;
   }
   unloop() { if (!this.reel) return; this.reel = null; this.emit('loop'); }
   async reeling(n) { const r = this.reel, { pads } = r.rec; if (r.at + n > r.to) { await this.call('back'); this.matcher.reset(); r.at = r.from; } const l = Array.from({ length: n }, (_, i) => [pads[(r.at + i) * 2] || 0, pads[(r.at + i) * 2 + 1] || 0]); r.at += n; return l; }
   retune(effects) { this.matcher.retune(effects); this.refresh(); }
-  async look() { const { cap, ram } = await this.call('look', { back: this.back }, this.back ? [this.back] : []); this.show(cap, ram); }
+  async look() { const back = this.spare(), { cap, ram } = await this.call('look', { back }, back ? [back] : []); this.show(cap, ram); }
 }

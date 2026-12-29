@@ -35,6 +35,10 @@ It then runs after every change and every six hours. GitHub pauses timed jobs in
 
 Until this repository is online the site uses the copy of the demo remaster in `demo/packs`.
 
+## Updates
+
+Browsers keep files for a while. So that nobody gets a mix of old and new ones, the site compares `files.json` with the last visit and fetches what changed. After you change something in `app`, `vendor`, `index.html` or `style.css` yourself, run `npm run files` before you push. `npm test` tells you when you forgot.
+
 ## Moving things
 
 Addresses are in `app/config.js`. If the packs outgrow GitHub Pages, change the first entry of `packIndexes`.

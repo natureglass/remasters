@@ -48,7 +48,7 @@ self.onmessage = async ({ data }) => {
   const { id, job } = data;
   try {
     while (busy) await new Promise(f => setTimeout(f, 20));
-    let r = await jobs[job](data), t; if (Array.isArray(r) && r.length === 2 && Array.isArray(r[1])) [r, t] = r;
+    if (!jobs[job]) throw new Error('The site was updated in the meantime. Reload the page to go on.'); let r = await jobs[job](data), t; if (Array.isArray(r) && r.length === 2 && Array.isArray(r[1])) [r, t] = r;
     post({ id, ok: r }, t);
   } catch (e) { busy = false; post({ id, error: e.message || String(e) }); }
 };

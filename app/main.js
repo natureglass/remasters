@@ -134,7 +134,7 @@ $('#demo').onclick = guard(async () => { $('#boot').textContent = 'Loading the d
 $('#tab-play').onclick = () => S.rom ? view('play') : null; $('#tab-studio').onclick = () => view('studio');
 $('#lever').onclick = e => { const m = e.target.dataset.mode; if (m) setMode(m); };
 $('#lever').onkeydown = e => { const l = ['classic', 'split', 'hd'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const m = l[(l.indexOf(S.mode) + d + 3) % 3]; setMode(m); $(`#lever [data-mode=${m}]`).focus(); };
-$('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => { engine.unloop(); return engine.call('reset'); });
+$('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => engine.reset());
 $('#save').onclick = guard(async () => { await db.put('states', S.rom.sha, await engine.saveState()); $('#load').disabled = false; toast('Saved. Load brings you back here.'); });
 $('#load').onclick = guard(async () => { const s = await db.get('states', S.rom.sha); if (s) await engine.loadState(s); });
 $('#volume').oninput = e => { engine.setVolume(e.target.value / 100); try { localStorage.volume = e.target.value; } catch { } };
@@ -148,7 +148,7 @@ function leave() { if (!document.body.classList.contains('full')) return; docume
 // A panel from the bottom of the screen. The game waits while it is open.
 function sheet(title, ...kids) { const d = $('#sheet'), on = engine.running; engine.stop(); d.replaceChildren(h('h2', {}, title), h('div', {}, kids, h('button', { class: 'main', onclick: () => d.close() }, 'Back to the game'))); d.onclick = e => { if (e.target === d) d.close(); }; d.onclose = () => { if (on && document.body.classList.contains('full')) engine.play(); }; d.showModal(); }
 const then = f => guard(async () => { $('#sheet').close(); await f(); });
-$('#more').onclick = () => sheet(tidy(S.rom.title), h('button', { onclick: then(() => $('#save').onclick()) }, 'Save this moment'), h('button', { disabled: $('#load').disabled, onclick: then(() => $('#load').onclick()) }, 'Load the saved moment'), h('button', { onclick: then(() => engine.call('reset')) }, 'Restart the game'), h('button', { onclick: then(leave) }, 'Remasters and other games'));
+$('#more').onclick = () => sheet(tidy(S.rom.title), h('button', { onclick: then(() => $('#save').onclick()) }, 'Save this moment'), h('button', { disabled: $('#load').disabled, onclick: then(() => $('#load').onclick()) }, 'Load the saved moment'), h('button', { onclick: then(() => engine.reset()) }, 'Restart the game'), h('button', { onclick: then(leave) }, 'Remasters and other games'));
 $('#set').onclick = () => sheet('Settings', h('label', { class: 'field' }, h('span', {}, 'Volume'), h('input', { type: 'range', min: 0, max: 100, value: $('#volume').value, oninput: e => { $('#volume').value = e.target.value; $('#volume').oninput(e); } })),
   h('label', { class: 'field' }, h('span', {}, 'Buttons'), h('select', { onchange: e => { keep('pad', e.target.value); pad(); } }, [['auto', 'Whatever the game was made for'], ['3', 'Three: A B C'], ['6', 'Six: A B C and X Y Z']].map(([v, t]) => h('option', { value: v, selected: saved('pad', 'auto') === v }, t)))),
   navigator.vibrate ? h('label', { class: 'tick' }, 'Vibrate on every press', h('input', { type: 'checkbox', checked: saved('buzz', '1') === '1', onchange: e => { keep('buzz', e.target.checked ? '1' : '0'); pad(); } })) : null);

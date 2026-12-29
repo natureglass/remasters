@@ -16,9 +16,9 @@ const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effect
 
 export class Studio {
   constructor(engine, { root, refresh, hd }) {
-    this.e = engine; this.hd = hd; this.root = root; this.refresh = refresh; this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
+    this.e = engine; this.hd = hd; this.root = root; this.refresh = async () => { await refresh(); this.tune(); }; /* settings that changed during the loading */ this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
     engine.addEventListener('frame', () => { if (this.on) this.outline(); });
-    engine.addEventListener('loop', () => { if (this.on) this.draw(); });
+    engine.addEventListener('loop', () => { if (this.on) this.draw(); }); engine.addEventListener('frame', () => { if (this.on && engine.reel) this.watch(); });
     setInterval(() => { if (this.on && this.p) this.collectPlay().catch(e => console.error(e)); }, 4000);
     engine.addEventListener('state', () => { if (this.on) { $('#screen').classList.toggle('picking', !engine.running); this.outline(); } });
     $('#screen').addEventListener('pointerdown', e => { if (this.on && !engine.running && !e.target.closest('#split')) this.pick(e); });
@@ -39,7 +39,7 @@ export class Studio {
 
   /* finding things on the screen ------------------------------------------- */
   index() {
-    this.finder = new Matcher(); const json = { scale: 1, objects: this.p.objects.map(o => ({ ...o, when: undefined, frames: o.frames.map(f => ({ pieces: f.pieces, size: f.size, at: [0, 0], colors: f.colors, hd: [['x', 0, 0, 1, 1]] })) })) };
+    this.finder = new Matcher(); const json = { scale: 1, objects: this.p.objects.map(o => ({ ...o, when: undefined, frames: o.frames.map(f => ({ key: f.key, pieces: f.pieces, size: f.size, at: [0, 0], colors: f.colors, hd: [['x', 0, 0, 1, 1]] })) })) };
     this.finder.setPacks([{ json, exact: true, place: () => ({ w: 1, h: 1, scale: 1 }) }]);
   }
   found() { const c = this.e.c; return c?.usable && this.finder ? this.finder.objects(c) : []; }

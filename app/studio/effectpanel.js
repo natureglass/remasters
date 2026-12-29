@@ -31,8 +31,19 @@ export const Effecting = {
   },
   async loop(f, o) {
     const m = this.moment(f, o); if (!m) return; const bang = f.effect === 'explosion'; toast('Going to that moment...'); this.hd?.(); clearTimeout(this.artTimer); await this.refresh();
-    await this.e.loop(path(this.p.segs, m.k), Math.max(0, m.t - (bang ? 25 : 2)), m.t + (bang ? Math.max(90, (f.time || KINDS.explosion.time) + 45) : 150), !bang); this.looped = f; this.draw();
+    const there = await this.e.loop(path(this.p.segs, m.k), Math.max(0, m.t - (bang ? 25 : 2)), m.t + (bang ? Math.max(90, (f.time || KINDS.explosion.time) + 45) : 150), !bang); if (there) { this.looped = f; this.draw(); }
   },
+
+  // Games often draw one thing as several objects: a flame starts as a spark. While a moment repeats, this looks for
+  // objects that turn into the ones with the effect, or the other way round, at the same place.
+  watch() {
+    const f = this.looped, at = this.e.c.frame; if (!f) return; if (this.links?.f !== f) this.links = { f, n: new Map(), told: 0 }; const L = this.links, was = L.list, near = (a, b) => Math.abs(a.x - b.x) < 16 && Math.abs(a.y - b.y) < 20;
+    const now = L.list = this.found().map(o => ({ id: o.F.obj.id, on: f.keys.includes(o.F.frame.key), x: o.x + o.F.frame.size[0] / 2, y: o.y + o.F.frame.size[1] / 2 })), old = L.at; L.at = at; if (!was || at <= old || at > old + 4) return;
+    const turn = (a, b, on) => { for (const q of b) if (q.on === on && !a.some(r => r.on === on && near(r, q))) { const r = a.find(r => r.on !== on && near(r, q) && !b.some(z => z.id === r.id && near(z, r))); if (r) { const id = on ? r.id : q.id; L.n.set(id, (L.n.get(id) || 0) + 1); } } };
+    if (f.effect !== 'explosion') turn(was, now, true); /* what comes before a bang is what blew up */ turn(was, now, false);
+    const l = this.linked(f).length; if (l !== L.told) { L.told = l; if (document.activeElement?.type !== 'range') this.draw(); }
+  },
+  linked(f) { return this.links?.f !== f ? [] : this.p.objects.filter(o => this.links.n.get(o.id) > 2 && !o.frames.some(q => f.keys.includes(q.key))); },
 
   /* drawing ------------------------------------------------------------------------ */
   effectPart(o) {
@@ -56,6 +67,7 @@ export const Effecting = {
       f.effect === 'explosion' ? h('label', {}, 'Starts when the object', h('select', { onchange: e => { f.on = e.target.value; if (f.on === 'gone') delete f.hide; this.changed(true); } }, [['appear', 'appears'], ['gone', 'disappears']].map(([v, n]) => h('option', { value: v, selected: (f.on || 'appear') === v }, n)))) : null,
       h('div', { class: 'chips' }, f.effect === 'trail' ? box('Smoke', f.smoke !== false, v => { if (v) delete f.smoke; else f.smoke = false; }) : null, box('Hide the object itself', !!f.hide, v => { if (v) f.hide = true; else delete f.hide; })),
       o.frames.length > 1 ? h('details', { open: this.unfolded === f, ontoggle: e => { if (e.target.open) this.unfolded = f; else if (this.unfolded === f) this.unfolded = null; } }, h('summary', {}, on === o.frames.length ? `On all ${on} frames` : `On ${on} of ${o.frames.length} frames`), h('div', { class: 'picks' }, o.frames.map((q, i) => h('button', { 'aria-pressed': String(f.keys.includes(q.key)), 'aria-label': `Frame ${i + 1}`, onclick: () => this.toggleIn(f, o, [q]) }, this.thumb(q))))) : null,
+      this.linked(f).slice(0, 3).map(x => h('div', { class: 'row link-up' }, this.thumb(x.frames[0]), h('span', {}, `${x.name} seems to belong to this.`), h('button', { onclick: () => this.toggleIn(f, x) }, 'Include it'))),
       h('div', { class: 'row' }, others.length ? h('span', { class: 'fine' }, `Also on ${others.slice(0, 3).map(x => x.name).join(', ')}${others.length > 3 ? ` and ${others.length - 3} more` : ''}.`) : null, h('button', { onclick: () => { this.adding = f; this.draw(); this.root.scrollIntoView({ block: 'nearest' }); } }, 'Use it on other objects too'), h('button', { class: 'link danger', onclick: () => this.dropEffect(f) }, 'Remove')));
   },
   // Choosing objects for an effect: on the paused screen, or from the list.
