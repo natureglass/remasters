@@ -159,11 +159,29 @@ export function checkStarter(j) {
   const e = [], hash = h => typeof h === 'string' && /^[0-9a-f]{16}$/.test(h); if (j?.kind !== STARTER || j.format !== STARTER_FORMAT) return ['This is not a starter'];
   if (!j.game) e.push('"game" is missing'); if (!Array.isArray(j.roms) || !j.roms.length || j.roms.some(r => !/^[0-9a-f]{64}$/.test(r.sha256 || ''))) e.push('"roms" needs a sha256'); for (const k of ['objects', 'scenes', 'tiles', 'walls', 'recordings', 'palettes', 'sheets']) if (!Array.isArray(j[k])) e.push(`"${k}" is missing`); if (e.length) return e;
   if (j.objects.some(o => !o.frames?.length || o.frames.some(f => f.pieces.some(q => !hash(q[0]))))) e.push('an object is not valid'); if (j.scenes.some(s => s.tiles.some(h => !hash(h)))) e.push('a background is not valid'); if (j.recordings.some((r, i) => !Array.isArray(r.pads) || (r.from !== undefined && !(Number.isInteger(r.from) && r.from >= -1 && r.from < i)))) e.push('a recording is not valid'); const names = new Set(j.sheets.map(g => g.name)), codes = new Set(j.sheets.map(g => g.code)); if (!j.sheets.length || j.sheets.some(g => !/^(sprites|walls|scenes|letters)-\d+$/.test(g.name) || !/^[0-9a-z]{5}$/.test(g.code || '') || !Array.isArray(g.items) || !g.items.length)) e.push('a sheet is not valid'); else if (names.size < j.sheets.length || codes.size < j.sheets.length) e.push('two sheets have the same name or code'); if (j.recordings.some(r => r.state || r.begin)) e.push('recordings must start at power-on: a saved state holds parts of the game');
+  if (!e.length) { // whatever is on a sheet must be in the lists as well
+    const keys = new Set(j.objects.flatMap(o => o.frames.map(frameKey))), ids = { tile: new Set(j.tiles.map(t => t[0])), scene: new Set(j.scenes.map(s => s.id)), wall: new Set(j.walls.map(b => b.id)) }, lost = j.sheets.find(g => g.items.some(it => it.t === 'frame' ? !keys.has(it.key) : !ids[it.t]?.has(it.id))); if (lost) e.push(`sheet ${lost.name} has something on it that is not in the lists`);
+    if ([...j.objects.flatMap(o => o.frames.map(f => f.palette)), ...j.scenes.map(s => s.palette), ...j.walls.map(b => b.palette), ...j.tiles.map(t => t[2])].some(i => !j.palettes[i])) e.push('a palette is missing');
+  }
   if (/"(px|blob|image|state|begin|sram)":/.test(JSON.stringify({ ...j, sheets: [] }))) e.push('starters may not hold pictures or saved states'); return e;
 }
-// The sheets of a set that others use may not change: people have saved them, and may be painting them right now.
+export const frameKey = f => f.pieces.map(q => q.join('.')).sort().join('|');
+// A starter that is published only grows. Everybody works with it: people have saved its sheets and may be painting them
+// right now. So what is in it stays in its place, letter for letter, and new things come after it.
 export function checkGrown(was, now) {
-  if (was?.format !== now?.format) return []; const e = [], same = g => JSON.stringify([g.kind, g.size, g.items]); const at = new Map(now.sheets.map(g => [g.code, g]));
-  for (const g of was.sheets) { const n = at.get(g.code); if (!n) e.push(`sheet ${g.name}-${g.code} is gone`); else if (n.name !== g.name || same(n) !== same(g)) e.push(`sheet ${g.name}-${g.code} was changed`); } for (const r of was.roms) if (!now.roms.some(q => q.sha256 === r.sha256)) e.push(`it no longer covers ${r.label}`);
-  return e.length ? [...e.slice(0, 5), 'sheets that are published stay the same, and new ones come after them. Load the newest starter in the Studio first, and then save yours'] : e;
+  if (!was) return []; const e = [], S = JSON.stringify, bare = ({ old, ...o }) => S(o); if (now.format !== was.format) return ['it is in another format than the published one'];
+  for (const r of was.roms) if (!now.roms.some(q => q.sha256 === r.sha256)) e.push(`it no longer covers ${r.label}`);
+  const at = new Map(now.sheets.map(g => [g.code, g])); was.sheets.forEach((g, i) => { const n = at.get(g.code); if (!n) e.push(`sheet ${g.name}-${g.code} is gone`); else if (S(n) !== S(g)) e.push(`sheet ${g.name}-${g.code} was changed`); else if (now.sheets[i] !== n) e.push(`sheet ${g.name}-${g.code} is in another place`); });
+  const list = (k, name, same) => { const l = was[k].map((o, i) => i).filter(i => !now[k][i] || !same(was[k][i], now[k][i])); if (l.length) e.push(`${l.length} of the ${was[k].length} published ${name} ${l.length === 1 ? 'is' : 'are'} gone or changed`); };
+  list('objects', 'objects', (a, b) => a.id === b.id && a.name === b.name && a.frames.every((f, i) => S(f) === S(b.frames[i]))); const map = (a, b) => bare(a) === bare(b) && !(a.old && !b.old); /* a map may make way for a larger one */ list('scenes', 'backgrounds', map); list('walls', 'pieces of scenery', map);
+  for (const [k, name] of [['tiles', 'loose tiles'], ['palettes', 'palettes'], ['recordings', 'recordings']]) list(k, name, (a, b) => S(a) === S(b)); if (was.author && !(now.author || '').includes(was.author)) e.push(`${was.author} is no longer named as the author`);
+  if (e.length) return [...e.slice(0, 6), 'what is published stays as it is, and new things come after it. Open the game in the Studio, and use the button under Finish that adds your sheets to the official list'];
+  const text = ({ about, game, ...o }) => S(o); if (now.sheets.length === was.sheets.length) return text(was) === text(now) ? [] : ['it adds no new sheets. Only a list with more on it can take the place of the published one'];
+  const on = new Set(was.sheets.flatMap(g => g.items.flatMap(things))); return now.sheets.slice(was.sheets.length).filter(g => { const l = g.items.flatMap(things); return l.length && l.every(k => on.has(k)); }).map(g => `everything on sheet ${g.name} is on published sheets already`);
+}
+const things = it => it.t === 'frame' ? [it.key, ...(it.same || []).map(q => q.key)] : it.t === 'tile' ? [it.id] : [];
+// What a new version adds, in words. was: the published one, if there is one
+export function grownBy(was, now) {
+  const n = k => now[k].length - (was?.[k].length || 0), frames = j => j ? j.objects.reduce((a, o) => a + o.frames.length, 0) : 0, l = [[n('sheets'), 'sheet'], [n('objects'), 'object'], [frames(now) - frames(was), 'picture'], [n('scenes'), 'background'], [n('tiles'), 'loose tile'], [n('walls'), 'piece of scenery', 'pieces of scenery']];
+  return l.filter(([v]) => v > 0).map(([v, one, more = one + 's']) => `${v} ${v === 1 ? one : more}`).join(', ');
 }

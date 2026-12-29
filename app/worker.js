@@ -1,9 +1,5 @@
 // Runs the emulator away from the page so that drawing can never slow it down.
 import { createCore, pokes } from './core.js';
-import { Capture } from './capture.js';
-import { Harvest } from './studio/starter.js';
-import { RomMap } from './studio/rommap.js';
-import { walk } from './studio/tree.js';
 
 let core, rom, region = 0, cheat = null, rate = 48000, spare = [], busy = false;
 // Everything that is played is remembered from power-on, so that the Studio can go through it. A saved game or a
@@ -37,12 +33,6 @@ const jobs = {
   sram() { return core.sram(); }, setSram({ data }) { core.setSram(data); if (tape && !tape.pieces[0].pads.length) fresh({ sram: data }); else fresh({ state: core.save() }); },
   // What was played since the last time. anew: whoever asks doesn't know what came before that.
   tape({ anew }) { if (!tape) return []; if (anew && tape.pieces[0].begin === undefined) { fresh({ state: core.save() }); return []; } const l = tape.pieces.filter(p => p.pads.length); tape = { pieces: [{ begin: undefined, pads: [], set: [] }] }; return l; },
-  // replays a starter only to collect the pictures that it names
-  async harvest({ recs, want, id }) {
-    const keep = core.save(), h = new Harvest(want), at = recs.map(r => new Set(r.look)), map = new RomMap(rom, { index: false }); let buf, n = 0; busy = true;
-    await walk(core, rom, region, recs, { ready: () => core.log(1), want: (i, f) => { if (++n % 64 === 0) map.poll(core); return at[i].has(f); }, each: (i, f) => { buf = core.capture(buf); h.add(new Capture(buf, core.layout), i, f); }, progress: v => post({ progress: v, id }) });
-    core.setCapture(1); core.start(rom, rate, region); core.load(keep); fresh({ state: keep }); busy = false; return { ...h.result(), log: map.log };
-  },
 };
 self.onmessage = async ({ data }) => {
   const { id, job } = data;

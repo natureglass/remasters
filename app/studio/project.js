@@ -255,11 +255,23 @@ export function contents(p) {
   const n = (k, one, more = one + 's') => k ? [`${k} ${k === 1 ? one : more}`] : [], l = [...n(p.objects.reduce((a, o) => a + doneFrames(o), 0), 'painted picture'), ...n(p.scenes.filter(s => s.image).length, 'background'), ...n(p.tiles.filter(t => t.blob).length, 'loose tile'), ...n(effectList(p).length, 'effect'), ...n(p.music.length, 'piece of music', 'pieces of music')];
   return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0] || 'nothing yet';
 }
+// Gives some frames of an object an object of their own. Effects on both get a copy, so that each can be changed apart.
+const OWN = 'object-own-';
+export function separate(p, o, frames, { id, name } = {}) {
+  const keys = new Set(frames.map(f => f.key)); o.frames = o.frames.filter(f => !keys.has(f.key)); o.own = true; o.kin ??= o.id;
+  id ??= OWN + hash(frames[0].key).slice(2, 10); while (p.objects.some(x => x.id === id)) id += 'b';
+  if (!name) { let k = 2; const base = o.name.replace(/ \d+$/, ''); if (/^Object \d+$/.test(o.name)) name = 'Object ' + ++p.seq; else { while (p.objects.some(x => x.name === `${base} ${k}`)) k++; name = `${base} ${k}`; } }
+  const n = { own: true, id, kin: o.kin, name, frames }; if (o.when) n.when = o.when; let at = p.objects.indexOf(o); while (p.objects[at + 1]?.kin === o.kin) at++; p.objects.splice(at + 1, 0, n);
+  if (p.effects) p.effects = p.effects.flatMap(f => { const off = f.keys.filter(k => keys.has(k)); if (!off.length || off.length === f.keys.length) return [f]; f.keys = f.keys.filter(k => !keys.has(k)); return [f, { ...f, ...(f.colors ? { colors: [...f.colors] } : {}), keys: off }]; });
+  return n;
+}
 export const hasArt = p => p.objects.some(doneFrames) || p.scenes.some(s => s.image) || p.tiles.some(t => t.blob);
 // Puts a finished remaster into a project. What was already made in the project wins.
 export async function addRemaster(p, pack) {
   const q = await fromPack(p.rom, pack); if (hasArt(p) && p.scale !== q.scale) throw new Error(`Your project is drawn at ${p.scale}x and ${q.meta.name} at ${q.scale}x, so they can't be put together.`); p.scale = q.scale;
   const mine = new Map(p.objects.flatMap(o => o.frames.map(f => [f.key, [o, f]]))), own = new Set((p.effects || []).flatMap(f => f.keys)), named = s => !/^(Object|Background) \d+$/.test(s.name);
+  // what its author split up is split up here too
+  for (const o of q.objects) if (o.own && !p.objects.some(x => x.id === o.id)) { const from = mine.get(o.frames[0].key)?.[0], l = from && !from.own ? from.frames.filter(f => o.frames.some(x => x.key === f.key)) : []; if (l.length && l.length < from.frames.length) { const n = separate(p, from, l, o); delete from.own; l.forEach(f => { mine.get(f.key)[0] = n; }); } }
   for (const o of q.objects) {
     const more = []; let home = p.objects.find(x => x.id === o.id); for (const f of o.frames) { const m = mine.get(f.key); if (!m) { more.push(f); continue; } home ??= m[0]; if (!named(m[0]) && named(o)) m[0].name = o.name; m[0].when ??= o.when; if (!m[1].hd.some(Boolean) && f.hd.some(Boolean)) Object.assign(m[1], { hd: f.hd, count: f.count, ticks: f.ticks, loop: f.loop }); }
     if (more.length) { if (home) home.frames.push(...more); else p.objects.push({ ...o, frames: more }); }
@@ -277,7 +289,7 @@ export async function fromPack(rom, pack) {
   const p = newProject(rom), j = pack.json, cache = new Map(), S = p.scale = j.scale;
   const bmp = async f => { if (!cache.has(f)) cache.set(f, await createImageBitmap(await pack.file(f))); return cache.get(f); };
   Object.assign(p.meta, { name: j.name, author: j.author, version: j.version, licence: j.licence, style: j.style || 'Faithful', credits: j.credits || '', part: j.coverage || 100, asBefore: true }); p.base = j.id; p.baseShare = j.coverage || 0; // asBefore: the share its author gave, until the Studio knows the game
-  for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd || []) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length || 1, hd: hd.length ? hd : [null], seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when }); }
+  for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd || []) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length || 1, hd: hd.length ? hd : [null], seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when, ...(o.id.startsWith(OWN) ? { own: true } : {}) }); }
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
   if (j.effects) p.effects = keyedEffects(p, j.effects);
   for (const m of j.music || []) p.music.push({ name: m.name, when: m.when, mute: m.mute || [], volume: m.volume ?? 1, loop: m.loop, ext: m.file.split('.').pop(), blob: await pack.file(m.file) });

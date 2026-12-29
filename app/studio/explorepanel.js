@@ -21,14 +21,33 @@ export const Exploring = {
   },
   // goes along with what is played
   async lead() { return this.leader ??= await this.make(this.p, 1); },
-  leave() { this.e.unloop(); this.adding = null; this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; this.sorting = null; this.told = ''; },
+  leave() { this.e.unloop(); this.adding = null; this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; this.sorting = null; this.fetching?.w?.close(); this.fetching = null; this.failed = null; this.told = ''; },
   work(v) { this.sorted = v; for (const m of this.root.querySelectorAll('#work-bar, #sort-bar')) m.style.width = v * 100 + '%'; },
   // Whatever is played counts, from the moment the game started.
-  collectPlay() { if (this.busy || this.run || !this.e.loaded) return this.reading; return this.reading ??= this.readPlay().finally(() => { this.reading = null; }); },
+  collectPlay() { if (this.busy || this.run || this.pending() || !this.e.loaded) return this.reading; return this.reading ??= this.readPlay().finally(() => { this.reading = null; }); },
   async readPlay() { const p = this.p, l = await this.e.call('tape', { anew: !this.leader?.followed }); if (!l.length || this.p !== p) return; p.like = [...p.like || [], ...l.flatMap(q => [...q.pads])].slice(-20000); const f = await this.lead(); if (this.p === p) await f.follow(l); },
   // The list of sheets for this game that everybody uses, when there is one and this project doesn't have it, or has
   // an older version of it.
   official() { const s = this.starters?.()[0]; return s && this.p.set?.rev !== s.rev ? s : null; },
+  // The official sheets still have to come in. Until then nothing else is collected, so that every project starts from the
+  // same list. Not when that failed, or when this project already goes further.
+  pending() { const s = this.official(), { set } = this.p || {}; return s && this.failed !== s.rev && !(set?.kind === 'starter' && set.pages.length > s.sheets) ? s : null; },
+  // Gets them by itself, next to everything else.
+  async fetchOfficial() {
+    const s = this.pending(), p = this.p; if (!s || !this.on || this.fetching || this.busy || this.waiting || this.run) return; const job = this.fetching = {}, here = () => this.fetching === job && this.p === p;
+    try {
+      if (this.sorting) await this.sorting.catch(() => {}); if (!here()) return; this.tell('Loading the official sheets of this game, with the pictures from your own ROM. You can go on in the meantime.'); this.draw();
+      const j = await this.readStarter(s), bad = checkStarter(j); if (bad.length) throw new Error(`${bad[0]}.`); if (!here()) return; const got = await this.harvest(j, job); if (!got || !here()) return;
+      await new Promise(y => { const t = () => !here() || (!this.busy && !this.waiting && !this.held && !this.auto?.run && !this.pressed && !this.typing()) ? y() : setTimeout(t, 100); t(); }); if (!here()) return;
+      const key = this.sel?.f.key; this.busy = 'Putting the official sheets in place.'; this.draw(); try { await this.still(() => this.adopt(openStarter(j, got, this.rom))); } finally { this.busy = null; } if (this.p !== p) return;
+      for (const o of p.objects) for (const f of o.frames) if (f.key === key) this.sel = { o, f }; if (this.step === 'explore') this.step = 'sheets'; this.changed(true); toast(`The ${p.set.pages.length} official sheets are ready.`);
+    } catch (e) { console.error(e); this.failed = s.rev; toast(`The official sheets could not be loaded (${String(e.message || e).replace(/\.$/, '')}). Try again under Explore.`, true); }
+    finally { if (this.fetching === job) { this.fetching = null; this.tell(''); this.draw(); this.sortNow(); } }
+  },
+  async harvest(j, job = {}) {
+    this.wasm ??= await (await fetch(new URL('../core.wasm', import.meta.url))).arrayBuffer(); const w = job.w = browserHelper(); w.listen(m => { if (m.progress !== undefined) this.work(m.progress); });
+    try { await w.call('open', { wasm: this.wasm, rom: this.rom, region: 0 }); return await w.call('harvest', { recs: recordings(j), want: wanted(j) }); } finally { w.close(); }
+  },
   // Rounds add to the set as long as the set comes from rounds. After that, exploring only gives extra sheets.
   fixed() { const { set } = this.p; return !set || (set.kind === 'rounds' && set.engine === ROUNDS); },
   // mine: go on from what was played, instead of doing the next round
@@ -46,7 +65,7 @@ export const Exploring = {
   // Sorts out what was played and plans extra sheets for it. This goes on next to everything else: the pages stay open,
   // and nothing is done when nothing new came by.
   gather() {
-    if (this.sorting || this.busy || this.run || !this.p) return this.sorting; const job = this.sorting = this.sort().finally(() => { if (this.sorting === job) { this.sorting = null; this.tell(''); } }); return job;
+    if (this.sorting || this.busy || this.run || !this.p || this.pending()) return this.sorting; const job = this.sorting = this.sort().finally(() => { if (this.sorting === job) { this.sorting = null; this.tell(''); } }); return job;
   },
   async sort() {
     const p = this.p, here = () => this.p === p, wait = f => new Promise(y => { const t = () => !here() || f() ? y() : setTimeout(t, 100); t(); }); let a, told = setTimeout(() => { if (here()) this.tell('Going through what you played.'); }, 400);
@@ -78,7 +97,7 @@ export const Exploring = {
     if (this.p.set?.kind === 'starter' && this.p.set.pages.length > j.sheets.length && confirm('This starter is older than the one you have. Keep yours?')) return;
     await this.e.stop(); await this.settle(); this.step = 'explore'; this.busy = 'Replaying the game to collect its pictures from your ROM. This happens once.'; this.draw();
     try {
-      const p = this.p, had = p.pages?.filter(g => !g.spare).length, got = await this.e.call('harvest', { recs: recordings(j), want: wanted(j) }, [], v => this.work(v)); await this.adopt(openStarter(j, got, this.rom)); this.step = 'sheets'; this.changed(true); const all = p.pages.filter(g => !g.spare).length;
+      const p = this.p, had = p.pages?.filter(g => !g.spare).length, got = await this.harvest(j); this.failed = null; await this.adopt(openStarter(j, got, this.rom)); this.step = 'sheets'; this.changed(true); const all = p.pages.filter(g => !g.spare).length;
       toast(!had ? `Ready: ${all} sheets to paint.` : `You now have the ${p.set.pages.length} official sheets${all > p.set.pages.length ? ` and ${all - p.set.pages.length} extra ones of your own` : ''}. Your painted art is still in place.`);
     } finally { this.busy = null; this.draw(); }
   },
@@ -88,6 +107,7 @@ export const Exploring = {
 
   explorePanel() {
     if (this.busy || this.waiting) return [h('h2', {}, 'One moment'), h('div', { class: 'meter' }, h('i', { id: 'work-bar', style: 'width:0' })), h('p', { role: 'status' }, this.busy || this.waiting)];
+    if (this.fetching) return [h('h2', {}, 'Official sheets'), h('p', {}, 'Someone already went through this game. Everybody who paints it uses the same sheets, and yours are on their way. The Studio replays the game out of sight to take the pictures from your own ROM. This happens once.')];
     const p = this.p, { run } = this, off = run ? null : this.official(), had = p.set?.kind === 'starter', { rounds } = p.set || {}; setTimeout(() => this.bars());
     if (run) return [h('h2', {}, 'Exploring the game'), h('div', { class: 'meter' }, h('i', { id: 'round-bar', style: `width:${run.progress * 100}%` })), h('p', {}, 'It tries thousands of moves, goes back whenever it gets stuck, and keeps everything it finds. A round takes a few minutes and has to finish: that way everybody with this game gets the same sheets.'),
       h('div', { class: 'row' }, h('button', { onclick: () => { if (confirm('Stop this round? What it found so far is not kept. Everything from before stays.')) { this.run?.close(); this.run = null; this.draw(); } } }, 'Stop this round')), h('canvas', { id: 'look', width: 160, height: 112, hidden: true, 'aria-hidden': 'true' }), h('div', { id: 'found' })];

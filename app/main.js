@@ -12,7 +12,8 @@ const phone = matchMedia('(pointer: coarse)').matches; // touch only: playing, w
 let booted; const boot = () => booted ??= engine.init();
 const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true, remember: false }), hd: () => S.mode === 'classic' && setMode('hd'), playing: () => (S.stack.length ? S.stack : S.due || []).find(o => o.exact) });
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
-const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') studio.draw(); return i; });
+studio.renew = async () => { const i = await loadIndex(); if (!i.reached.length) return false; S.index = i; return true; }; // the newest list
+const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') { studio.fetchOfficial(); studio.draw(); } return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
 
 /* the games there is something for ------------------------------------------- */

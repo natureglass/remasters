@@ -4,7 +4,8 @@ import * as P from './project.js';
 import * as db from '../store.js';
 import { Matcher } from '../hd/matcher.js';
 import { planPages, rebuild, recognise } from './pages.js';
-import { makeStarter } from './starter.js';
+import { makeStarter, growStarter } from './starter.js';
+import { checkStarter, checkGrown, grownBy } from '../hd/pack.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
 import { Effecting } from './effectpanel.js';
@@ -29,10 +30,10 @@ export class Studio {
   }
   async open(rom) {
     await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? P.tidyEffects(was) : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
-    this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index();
+    this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index(); this.fetchOfficial();
   }
-  active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
-  async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.sortNow(); }
+  active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.fetchOfficial(); this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
+  async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.fetchOfficial(); this.sortNow(); }
   // what was played gets its place as soon as the game is paused, on the pages that show it
   sortNow() { if (this.on && this.p && part(this.step) && !this.e.running) this.gather()?.catch(e => { console.error(e); toast(e.message || String(e), true); }); }
   async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
@@ -45,7 +46,7 @@ export class Studio {
   async takeOver(o = this.other()) {
     if (!o) return; const p = this.p; this.busy = `Putting ${o.name} in your project.`; this.draw();
     try { o.pack ??= await openPackUrl(o.base); await this.still(async () => { await P.addRemaster(p, o.pack); if (p.set) await rebuild(p, p.set); else if (p.pages) planPages(p, 'extra-'); }); } finally { this.busy = null; this.draw(); }
-    if (this.p !== p) return; this.sel = null; this.changed(true); toast(`${o.name} is in your project now, with ${P.contents(p)}.`);
+    if (this.p !== p) return; this.sel = null; if (this.step === 'explore') this.step = 'sheets'; this.changed(true); this.fetchOfficial(); toast(`${o.name} is in your project now, with ${P.contents(p)}.`);
   }
   otherCard() {
     const o = this.busy || this.waiting || this.run ? null : this.other(); if (!o) return ''; const own = P.contents(this.p);
@@ -131,12 +132,22 @@ export class Studio {
   objectEditor(o) {
     const p = this.p, S = p.scale;
     return [h('label', { class: 'field' }, h('span', {}, 'Name'), h('input', { type: 'text', value: o.name, onchange: e => { o.name = e.target.value.trim() || o.name; this.changed(); } })),
-      this.sel && this.where(this.sel.f) ? h('button', { onclick: guard(() => this.show(this.sel.f)) }, 'Show it in the game') : null, ...this.effectPart(o), h('h3', {}, 'Art'),
+      ...this.partsPart(o), this.sel && this.where(this.sel.f) ? h('button', { onclick: guard(() => this.show(this.sel.f)) }, 'Show it in the game') : null, ...this.effectPart(o), h('h3', {}, 'Art'),
       this.sheetTools(o.id + '.png', opt => P.objectSheet(o, S, opt), f => P.importObject(o, S, f).then(n => toast(n ? `Added ${n} painted pictures.` : 'This sheet looks the same as before, so nothing was changed.'))), this.solidBox(),
       h('p', { class: 'fine' }, 'You can also drop a picture on a single slot below, or on the paused game to replace what is outlined.'),
       h('div', {}, o.frames.map((f, i) => this.frameRow(o, f, i))),
       h('div', { class: 'row' }, h('select', { 'aria-label': 'Join with another object', style: 'width:auto;max-width:100%', onchange: e => { const b = p.objects.find(x => x.id === e.target.value); if (!b) return; o.own = true; o.frames.push(...b.frames); p.objects = p.objects.filter(x => x !== b); this.changed(true); } }, h('option', { value: '' }, 'Join with another object'), p.objects.filter(x => x !== o).map(x => h('option', { value: x.id }, x.name))),
         h('button', { class: 'danger', onclick: () => { if (P.doneFrames(o) && !confirm(`Delete ${o.name} and its painted art?`)) return; p.removed = [...(p.removed || []), ...o.frames.map(f => f.key)]; p.objects = p.objects.filter(x => x !== o); this.sel = null; this.changed(true); } }, 'Delete object'), h('button', { onclick: () => { this.sel = null; this.draw(); this.outline(); } }, 'Close'))];
+  }
+  // The Studio groups pictures that it saw follow each other. Now and then these are different things.
+  partsPart(o) {
+    const p = this.p, kin = o.kin ? p.objects.filter(x => x !== o && x.kin === o.kin) : [], chosen = o.frames.filter(f => this.apart?.has(f.key)), n = o.frames.length, some = chosen.length && chosen.length < n;
+    const split = () => { const l = some ? [chosen] : o.frames.slice(1).map(f => [f]), made = l.map(q => P.separate(p, o, q)); this.apart = null; if (some) this.sel = { o: made[0], f: made[0].frames[0] }; else this.sel = { o, f: o.frames[0] }; toast(some ? `${made[0].name} is an object of its own now.` : `Split into ${n} objects. Each has its own art and effects.`); this.changed(true); };
+    return [kin.length ? h('div', { class: 'kin' }, h('span', { class: 'fine' }, 'Split off from the same object:'), kin.map(x => h('button', { title: x.name, 'aria-label': x.name, onclick: () => { this.sel = { o: x, f: x.frames[0] }; this.draw(); this.outline(); } }, this.thumb(x.frames[0])))) : null,
+      n > 1 ? h('details', { id: 'parts', open: this.partsOpen === o.id, ontoggle: e => { if (e.target.open) this.partsOpen = o.id; else if (this.partsOpen === o.id) this.partsOpen = null; } }, h('summary', {}, 'Are these different things? Split them up'),
+        h('p', { class: 'fine' }, 'Each part becomes an object with its own art and its own effects. Choose the pictures that belong apart' + (n <= 12 ? ', or split up all of them.' : '.')),
+        h('div', { class: 'picks' }, o.frames.map((f, i) => h('button', { 'aria-pressed': String(!!this.apart?.has(f.key)), 'aria-label': `Picture ${i + 1}`, onclick: () => { const s = this.apart ??= new Set(); s.has(f.key) ? s.delete(f.key) : s.add(f.key); this.draw(); } }, this.thumb(f)))),
+        some ? h('button', { onclick: split }, chosen.length === 1 ? 'Give this one its own object' : `Give these ${chosen.length} their own object`) : n <= 12 ? h('button', { onclick: split }, `Split into ${n} objects`) : null) : null];
   }
   frameRow(o, f, i) {
     const now = this.sel.f === f, slot = k => {
@@ -147,7 +158,7 @@ export class Studio {
       h('div', { class: 'slots' }, h('div', { class: 'slot checks', title: 'Original' }, f.px ? P.original(f) : 'Not seen yet'), Array.from({ length: f.count }, (_, k) => slot(k))),
       h('div', { class: 'row' }, h('label', {}, 'Pictures', h('input', { type: 'number', min: 1, max: 16, value: f.count, onchange: e => { f.count = Math.max(1, Math.min(16, +e.target.value || 1)); f.hd = Array.from({ length: f.count }, (_, k) => f.hd[k] || null); this.changed(true); } })),
         h('label', {}, 'over', h('input', { type: 'number', min: 1, max: 600, value: f.ticks || 1, onchange: e => { f.ticks = Math.max(1, Math.min(600, +e.target.value || 1)); this.changed(true); } }), 'game frames'), h('label', {}, h('input', { type: 'checkbox', checked: f.loop, onchange: e => { f.loop = e.target.checked; this.changed(true); } }), 'Repeat')),
-      h('div', { class: 'row' }, o.frames.length > 1 ? h('button', { class: 'link', onclick: () => { o.frames = o.frames.filter(x => x !== f); o.own = true; const n = { own: true, id: 'object-own-' + ++this.p.seq, name: 'Object ' + this.p.seq, frames: [f] }; this.p.objects.push(n); this.sel = { o: n, f }; this.changed(true); } }, 'Move to its own object') : null, f.hd.some(Boolean) ? h('button', { class: 'link danger', onclick: () => { f.hd = f.hd.map(() => null); this.changed(true); } }, 'Remove art') : null));
+      h('div', { class: 'row' }, o.frames.length > 1 ? h('button', { class: 'link', onclick: () => { this.sel = { o: P.separate(this.p, o, [f]), f }; this.changed(true); } }, 'Move to its own object') : null, f.hd.some(Boolean) ? h('button', { class: 'link danger', onclick: () => { f.hd = f.hd.map(() => null); this.changed(true); } }, 'Remove art') : null));
   }
   scenesPanel() {
     const p = this.p, S = p.scale; if (!p.scenes.length) return [h('h2', {}, 'Backgrounds'), h('p', {}, 'Levels are stitched together from everything that was seen of them. Explore the game first.')];
@@ -177,13 +188,28 @@ export class Studio {
       F.left ? h('p', {}, `${F.left.length.toLocaleString('en')} addresses left.`) : null,
       F.left && F.left.length <= 24 ? h('table', {}, h('tbody', {}, F.left.map(i => h('tr', {}, h('td', {}, i.toString(16).toUpperCase().padStart(4, '0')), h('td', {}, 'now ' + F.last[i]), h('td', {}, p.music.length ? h('button', { class: 'link', onclick: () => { p.music.at(-1).when = { ram: i.toString(16).toUpperCase().padStart(4, '0'), size: 1, op: '==', value: F.last[i] }; this.changed(true); } }, `Use for ${p.music.at(-1).name}`) : ''))))) : null];
   }
-  // The first one to share a game sets its official sheets. After that, sheets can only be added.
+  // The first one to share a game sets its official sheets. After that, the list only grows.
   starterPart() {
-    const p = this.p, m = p.meta, off = this.official(), s = this.starters?.()[0], more = p.pages?.filter(g => !g.spare).length - (p.set?.kind === 'starter' ? p.set.pages.length : 0), say = t => h('p', { class: 'fine' }, t);
-    if (off) return [say('This game already has official sheets. Load them first under Explore. After that, you can share anything you found that isn\'t on them yet.')];
-    if (s && !(more > 0)) return [say('You have all the official sheets of this game. When you find something that isn\'t on them yet, you can add it for everybody here.')];
-    return [say(s ? `You found ${more} ${more === 1 ? 'sheet' : 'sheets'} full of things that aren't on the official sheets yet. Save the new list and add it on GitHub: the official sheets stay as they are, and yours come after them.` : 'Nobody has shared this game yet. Save a starter and add it on GitHub, and your sheets become the official ones: everybody who paints this game will have the same. It is a list of what is in the game, as text and without any graphics.'),
-      h('div', { class: 'row' }, h('button', { onclick: guard(async () => { if (!m.author) throw new Error('Add your name first. It becomes part of the file.'); await this.settle(); if (!p.pages?.length) throw new Error('Explore the game first.'); const by = p.set?.author, j = makeStarter(p, { game: p.rom.title, author: by && !by.split(', ').includes(m.author) ? `${by}, ${m.author}` : m.author, ...(p.set?.about ? { about: p.set.about } : {}) }); download('starter.json', JSON.stringify(j)); toast(`Saved, with ${j.sheets.length} sheets.`); }) }, 'Save starter'), h('a', { href: `${CONFIG.packsUrl}/upload/main/${s ? s.path.split('/').slice(0, -1).join('/') : 'starters/' + P.slug(p.rom.title)}`, target: '_blank', rel: 'noopener' }, 'Add it on GitHub'))];
+    const p = this.p, m = p.meta, s = this.starters?.()[0], n = !s ? 0 : p.set?.kind === 'starter' ? p.pages.filter(g => !g.spare).length - s.sheets : -1, say = t => h('p', { class: 'fine' }, t), sheets = n === 1 ? 'new sheet' : `${n} new sheets`;
+    if (this.fetching) return [say('The official sheets of this game are on their way. After that, you can share what you found that isn\'t on them yet.')]; if (n < 0) return [say('This game already has official sheets. Load them first under Explore.')];
+    if (s && !n) return [say('You have all the official sheets of this game. When you find something that isn\'t on them yet, you can add it for everybody here.')];
+    const where = `${CONFIG.packsUrl}/upload/main/${s ? s.path.split('/').slice(0, -1).join('/') : 'starters/' + P.slug(p.rom.title)}`;
+    return [say(s ? `You found things that aren't on the official sheets yet. Add them, and everybody who paints this game gets them too. The official sheets stay as they are, and yours come after them.` : 'Nobody has shared this game yet. Save a starter and add it on GitHub, and your sheets become the official ones: everybody who paints this game will have the same. It is a list of what is in the game, as text and without any graphics.'),
+      h('div', { class: 'row' }, h('button', { onclick: guard(() => s ? this.addSheets() : this.saveStarter()) }, s ? `Add my ${sheets} to the official list` : 'Save starter')),
+      this.shared === p.rom.sha256 ? h('p', {}, 'Saved as ', h('code', {}, 'starter.json'), '. Now ', h('a', { href: where, target: '_blank', rel: 'noopener' }, 'open the page on GitHub'), ', drop the file there and send it in. It is checked by itself, and looked at before everybody gets it.') : null];
+  }
+  named() { if (!this.p.meta.author) throw new Error('Add your name first. It becomes part of the file.'); return this.p.meta.author; }
+  async saveStarter() {
+    const p = this.p, author = this.named(); await this.settle(); if (!p.pages?.length) throw new Error('Explore the game first.'); const j = makeStarter(p, { game: p.rom.title, author });
+    download('starter.json', JSON.stringify(j)); this.shared = p.rom.sha256; toast(`Saved, with ${j.sheets.length} sheets.`); this.draw();
+  }
+  // On top of the newest list, so that nobody's additions get lost.
+  async addSheets() {
+    const p = this.p, author = this.named(); await this.settle(); if (!await this.renew()) throw new Error('The official list can\'t be reached right now. Try again later.');
+    if (this.pending()) { toast('There are newer official sheets. Those come in first.'); await this.fetchOfficial(); } if (this.p !== p) return; const s = this.starters()[0], base = await this.readStarter(s), codes = new Set((p.set?.pages || []).map(g => g.code));
+    if (!base.sheets.every(g => codes.has(g.code))) throw new Error('The official sheets have to be in your project first. Load them under Explore.');
+    const j = growStarter(base, p, { author }), more = j.sheets.length - base.sheets.length; if (!more) { this.draw(); return toast(p.pages.some(g => !g.spare && !codes.has(g.code)) ? 'What you found came from a saved game, so others can\'t repeat it. Play there from the start of the game, and it counts.' : 'Everything you found is on the official sheets already.'); }
+    const bad = [...checkStarter(j), ...checkGrown(base, j)]; if (bad.length) throw new Error(`The list could not be saved: ${bad[0]}.`); download('starter.json', JSON.stringify(j)); this.shared = p.rom.sha256; toast(`Saved. This adds ${grownBy(base, j)}.`); this.draw();
   }
   packPanel() {
     if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));

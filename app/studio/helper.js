@@ -6,6 +6,7 @@ import { Explorer } from './explore.js';
 import { RomMap } from './rommap.js';
 import { Scan } from './scan.js';
 import { walk } from './tree.js';
+import { Harvest } from './starter.js';
 
 export class Helper {
   constructor(post) { this.post = post; this.last = 0; this.shown = 0; this.mapped = 0; this.lanes = []; }
@@ -32,6 +33,11 @@ export class Helper {
   follow({ pieces }) {
     const [e] = this.lanes; for (const { pads, set, begin } of pieces) for (let i = 0; i < pads.length || (i === 0 && begin); i += 120) e.follow([...pads.slice(i, i + 120)], set.filter(s => s[0] >= i && s[0] < i + 120).map(s => [s[0] - i, s[1] - i, s[2], s[3]]), i ? null : begin);
     this.tellMap(); if (e.c?.w) this.picture(e.c);
+  }
+  // Replays a starter only to collect the pictures that it names.
+  async harvest({ recs, want }) {
+    const { core } = this, h = new Harvest(want), at = recs.map(r => new Set(r.look)), map = new RomMap(this.rom, { index: false }); let buf, n = 0;
+    await walk(core, this.rom, this.region, recs, { ready: () => core.log(1), want: (i, f) => { if (++n % 64 === 0) map.poll(core); return at[i].has(f); }, each: (i, f) => { buf = core.capture(buf); h.add(new Capture(buf, core.layout), i, f); }, progress: v => this.post({ progress: v }) }); return { ...h.result(), log: map.log };
   }
   stop() { for (const e of this.lanes) if (e) e.stop = true; this.halt = true; }
   // The longest stretches that ended suddenly and the levels that were loaded, for the search that all lanes do together

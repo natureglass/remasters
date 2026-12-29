@@ -2,7 +2,7 @@
 // are built, and button presses from the moment the console is switched on. It contains no graphics. The pictures
 // come from the player's own ROM, by replaying those button presses.
 import { tileKey } from '../hd/bands.js';
-import { STARTER, STARTER_FORMAT as FORMAT } from '../hd/pack.js';
+import { STARTER, STARTER_FORMAT as FORMAT, frameKey } from '../hd/pack.js';
 import { prune } from './tree.js';
 import { RomMap } from './rommap.js';
 import { sceneKey } from './project.js';
@@ -32,6 +32,28 @@ export function makeStarter(p, info) {
   j.sheets = (p.pages || []).filter(g => !g.spare).map(g => ({ name: g.name, code: g.code, kind: g.kind, size: g.size, weight: g.weight, items: g.items.filter(it => it.t === 'frame' ? left.has(it.key) : it.t !== 'tile' || tiles.has(it.id)) })).filter(g => g.items.length);
   for (const g of j.sheets) { const n = numbers[g.kind] = (numbers[g.kind] || 0) + 1; if (g.name.startsWith('extra-')) g.name = `${g.kind}-${String(n).padStart(2, '0')}`; else numbers[g.kind] = +/\d+$/.exec(g.name)[0]; }
   j.recordings = segs.map(s => ({ ...(s.from >= 0 ? { from: s.from } : {}), pads: packPads(s.pads), ...(s.set?.length ? { set: s.set } : {}), look: s.look })); if (p.known?.levels) j.levels = p.known.levels; if (p.known?.keep?.length) j.energy = p.known.keep[0]; return j;
+}
+// Adds what this project found to the starter that is published. All that is in it stays as it is, and in its place.
+export function growStarter(base, p, { author }) {
+  const j = structuredClone(base), d = describe(p, {}), have = { frame: new Map(j.objects.flatMap(o => o.frames.map(f => [frameKey(f), o]))), tile: new Set(j.tiles.map(t => t[0])), scene: new Map(j.scenes.map(s => [s.id, s])), wall: new Set(j.walls.map(b => b.id)) };
+  // what was played from a saved game can't be repeated by others
+  const lost = []; p.segs.forEach((s, i) => { lost[i] = !!s.begin || (s.from >= 0 && lost[s.from]); }); const own = p.segs.map((s, i) => lost[i] ? { ...s, firsts: null } : s), w = wanted(base), seen = { sprites: new Set(w.sprites), tiles: new Set(w.tiles) };
+  for (const s of own) for (const k of ['sprites', 'tiles']) for (const q in s.firsts?.[k]) seen[k].add(q); const tile = h => /^0+$/.test(h) || seen.tiles.has(h);
+  const pal = i => { const s = d.palettes[i]; let k = j.palettes.indexOf(s); return k < 0 ? j.palettes.push(s) - 1 : k; }, ids = new Set(j.objects.map(o => o.id));
+  d.objects.forEach((o, i) => {
+    const mine = p.objects[i], fresh = o.frames.filter(f => !have.frame.has(frameKey(f)) && f.pieces.every(q => seen.sprites.has(q[0] + q[1] + q[2]))).map(f => ({ ...f, palette: pal(f.palette) })); if (!fresh.length) return;
+    let home = j.objects.find(x => x.id === o.id); if (!home && !mine?.own) home = o.frames.map(f => have.frame.get(frameKey(f))).find(Boolean); if (!home) { home = { id: o.id, name: o.name, frames: [] }; j.objects.push(home); } home.frames.push(...fresh); for (const f of fresh) have.frame.set(frameKey(f), home);
+  });
+  for (const s of d.scenes) if (!have.scene.has(s.id) && [...s.tiles, ...s.extra || []].every(tile)) { j.scenes.push({ ...s, palette: pal(s.palette) }); have.scene.set(s.id, s); }
+  if (j.scenes.length > base.scenes.length) for (const s of p.archive?.scenes || []) { const o = have.scene.get(s.id); if (o) o.old = true; } // it is part of a larger map now
+  for (const t of d.tiles) if (!have.tile.has(t[0]) && seen.tiles.has(t[0])) { j.tiles.push(t.map((v, i) => i === 2 ? pal(v) : v)); have.tile.add(t[0]); }
+  for (const b of d.walls) if (!have.wall.has(b.id) && b.cells.every(c => tile(c[2]))) { j.walls.push({ ...b, palette: pal(b.palette) }); have.wall.add(b.id); }
+  const codes = new Set(j.sheets.map(g => g.code)), last = {}; for (const g of j.sheets) last[g.kind] = Math.max(last[g.kind] || 0, +/\d+$/.exec(g.name)[0]);
+  for (const g of p.pages || []) { if (g.spare || codes.has(g.code)) continue; const items = g.items.filter(it => it.t === 'frame' ? have.frame.has(it.key) : have[it.t].has(it.id)); if (!items.length) continue; const n = last[g.kind] = (last[g.kind] || 0) + 1; j.sheets.push({ name: `${g.kind}-${String(n).padStart(2, '0')}`, code: g.code, kind: g.kind, size: g.size, weight: g.weight, items }); }
+  // the recordings that show the new things, and the way there
+  const need = wanted(j), fresh = { sprites: need.sprites.filter(k => !w.sprites.includes(k)), tiles: need.tiles.filter(k => !w.tiles.includes(k)) }, l = looks(own, fresh), way = prune(own.map((s, i) => ({ ...s, look: l[i] })), s => s.look.length), key = (from, r) => JSON.stringify([from, r.pads, r.set || []]), known = new Map(j.recordings.map((r, i) => [key(r.from ?? -1, r), i])), to = [];
+  way.forEach((s, i) => { const from = s.from >= 0 ? to[s.from] : -1, r = { ...(from >= 0 ? { from } : {}), pads: packPads(s.pads), ...(s.set?.length ? { set: s.set } : {}), look: s.look }, k = known.get(key(from, r)); to[i] = k !== undefined && !s.look.length ? k : j.recordings.push(r) - 1; });
+  if (author && !(j.author || '').split(', ').includes(author)) j.author = j.author ? `${j.author}, ${author}` : author; if (!j.levels && p.known?.levels) j.levels = p.known.levels; if (j.energy === undefined && p.known?.keep?.length) j.energy = p.known.keep[0]; return j;
 }
 // Which version of a set this is. Sheets are only ever added, so the number of them and the last code will do.
 export const revision = sheets => sheets.length ? `${sheets.length}-${sheets.at(-1).code}` : '0';

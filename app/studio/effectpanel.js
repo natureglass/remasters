@@ -13,8 +13,10 @@ export const Effecting = {
   effectsOn(o) { return (this.p.effects || []).filter(f => o.frames.some(q => f.keys.includes(q.key))); },
   // Shows a change of the settings at once. Which objects take part is another matter: that goes through changed(true).
   tune() { if (this.mine && this.e.stack[0]?.pack === this.mine) this.e.retune(P.effectList(this.p)); },
+  // the frames that don't have this kind of effect yet
+  without(o, effect) { return o.frames.filter(q => !this.effectsOn(o).some(f => f.effect === effect && f.keys.includes(q.key))); },
   addEffect(o, effect) {
-    const f = { effect, ...START[effect], keys: o.frames.map(q => q.key) }; if (effect === 'trail' && o.frames.every(q => Math.max(...q.size) <= 16)) f.rough = 0; /* small things look best with a smooth one */ (this.p.effects ??= []).push(f); this.hd?.(); this.changed(true);
+    const f = { effect, ...START[effect], keys: this.without(o, effect).map(q => q.key) }; if (effect === 'trail' && o.frames.every(q => Math.max(...q.size) <= 16)) f.rough = 0; /* small things look best with a smooth one */ (this.p.effects ??= []).push(f); this.hd?.(); this.changed(true);
     if (this.moment(f, o)) guard(() => this.loop(f, o))();
   },
   dropEffect(f) { if (this.looped === f) this.e.unloop(); this.p.effects = this.p.effects.filter(x => x !== f); this.adding = null; this.changed(true); },
@@ -50,7 +52,7 @@ export const Effecting = {
     const list = this.effectsOn(o), can = list.some(f => this.moment(f, o));
     return [h('h3', {}, 'Effects'), list.length ? null : h('p', { class: 'fine' }, 'Particles that go with this object, drawn by the player. They need no painted art.'),
       list.map(f => this.effectBlock(o, f)),
-      h('div', { class: 'row' }, Object.keys(NAMES).filter(k => !list.some(f => f.effect === k)).map(k => h('button', { onclick: () => this.addEffect(o, k) }, `Add ${k === 'explosion' ? 'an' : 'a'} ${k}`))),
+      h('div', { class: 'row' }, Object.keys(NAMES).map(k => [k, this.without(o, k).length]).filter(([, n]) => n).map(([k, n]) => h('button', { onclick: () => this.addEffect(o, k) }, n === o.frames.length ? `Add ${k === 'explosion' ? 'an' : 'a'} ${k}` : `Add another ${k} for the other ${n === 1 ? 'frame' : n + ' frames'}`))),
       !list.length ? null : can ? null : h('p', { class: 'fine' }, 'There is no recording with this object yet, so its moment can\'t be repeated here. Play until it comes by, or explore the game.')];
   },
   effectBlock(o, f) {
@@ -69,7 +71,7 @@ export const Effecting = {
       slide('Sideways', 'x', -far, far, 0.5, 0, px), slide('Up or down', 'y', -far, far, 0.5, 0, px),
       f.effect === 'explosion' ? h('label', {}, 'Starts when the object', h('select', { onchange: e => { f.on = e.target.value; if (f.on === 'gone') delete f.hide; this.changed(true); } }, [['appear', 'appears'], ['gone', 'disappears']].map(([v, n]) => h('option', { value: v, selected: (f.on || 'appear') === v }, n)))) : null,
       h('div', { class: 'chips' }, f.effect === 'trail' ? box('Smoke', f.smoke !== false, v => { if (v) delete f.smoke; else f.smoke = false; }) : null, box('Hide the object itself', !!f.hide, v => { if (v) f.hide = true; else delete f.hide; })),
-      o.frames.length > 1 ? h('details', { open: this.unfolded === f, ontoggle: e => { if (e.target.open) this.unfolded = f; else if (this.unfolded === f) this.unfolded = null; } }, h('summary', {}, on === o.frames.length ? `On all ${on} frames` : `On ${on} of ${o.frames.length} frames`), h('div', { class: 'picks' }, o.frames.map((q, i) => h('button', { 'aria-pressed': String(f.keys.includes(q.key)), 'aria-label': `Frame ${i + 1}`, onclick: () => this.toggleIn(f, o, [q]) }, this.thumb(q))))) : null,
+      o.frames.length > 1 ? h('details', { open: this.unfolded === f, ontoggle: e => { if (e.target.open) this.unfolded = f; else if (this.unfolded === f) this.unfolded = null; } }, h('summary', {}, on === o.frames.length ? `On all ${on} frames` : `On ${on} of ${o.frames.length} frames`), h('div', { class: 'picks' }, o.frames.map((q, i) => h('button', { 'aria-pressed': String(f.keys.includes(q.key)), 'aria-label': `Frame ${i + 1}`, onclick: () => this.toggleIn(f, o, [q]) }, this.thumb(q)))), h('p', { class: 'fine' }, 'Different things? You can split this object up at the top of this page.')) : null,
       this.linked(f).slice(0, 3).map(x => h('div', { class: 'row link-up' }, this.thumb(x.frames[0]), h('span', {}, `${x.name} seems to belong to this.`), h('button', { onclick: () => this.toggleIn(f, x) }, 'Include it'))),
       h('div', { class: 'row' }, others.length ? h('span', { class: 'fine' }, `Also on ${others.slice(0, 3).map(x => x.name).join(', ')}${others.length > 3 ? ` and ${others.length - 3} more` : ''}.`) : null, h('button', { onclick: () => { this.adding = f; this.draw(); this.root.scrollIntoView({ block: 'nearest' }); } }, 'Use it on other objects too'), h('button', { class: 'link danger', onclick: () => this.dropEffect(f) }, 'Remove')));
   },

@@ -48,15 +48,21 @@ A painted sheet is found by its code. Without one, it is recognised by its outli
 
 ## Starters
 
-A starter saves people the exploring, and it is the official set of sheets for a game. It lists what is in there: every sprite and animation, the levels, moving scenery, and the plan for the sheets. It contains no graphics. **Save starter** under Finish writes one, and **Ready to paint** offers it to everyone who opens the same ROM.
+A starter saves people the exploring, and it is the official set of sheets for a game. It lists what is in there: every sprite and animation, the levels, moving scenery, and the plan for the sheets. It contains no graphics. **Save starter** under Finish writes one, and the Studio loads it by itself for everyone who opens the same ROM.
 
 - **objects, scenes, tiles, walls**: which pieces, by fingerprint, make up each sprite, map and animated spot, with their colours (see [pack-format.md](pack-format.md)).
 - **sheets**: what goes where, with the name and code of each sheet. Maps and scenery with `old` are only there because an older sheet shows them.
 - **recordings**: a tree of button presses. A recording goes on where recording number `from` ended, or starts when the console is switched on. `set` lists memory changes such as endless energy (`[first frame, frame after the last, address, value]`), and `look` the frames at which something new is on the screen.
 - **levels**, **energy**: how many levels there are, and the address that keeps the energy up. Optional.
 
-The Studio replays the recordings on the player's own ROM, looks at those frames, and takes the pictures from there. That takes about a minute.
+The Studio replays the recordings on the player's own ROM, looks at those frames, and takes the pictures from there. That takes about a minute, and goes on in the background (`fetchOfficial` in `explorepanel.js`). Until it is done, nothing that was played is collected, so every project starts from the same list.
 
-Every ROM has one starter, as `starters/<game>/starter.json` in the packs repository. For another version of a game, use another folder, such as `starters/<game>-usa/`. To add to one, load it in the Studio, find more, and save it again: the new sheets come after the ones that are there. `checkGrown` in `app/hd/pack.js` compares a changed starter with the one before, and refuses it when a published sheet is gone or different.
+Every ROM has one starter, as `starters/<game>/starter.json` in the packs repository. For another version of a game, use another folder, such as `starters/<game>-usa/`. 
+
+### A published starter only grows
+
+To add to one, open the game in the Studio, find more, and use the button under Finish. `growStarter` in `starter.js` takes the newest published file and adds to it: every list (objects, scenes, tiles, walls, palettes, recordings, sheets) keeps what it has, letter for letter and in the same place, and new entries come at the end. New frames of a known object come after its other frames. Only `old` may be set on a map that became part of a larger one, and names can be added to `author`.
+
+`checkGrown` in `app/hd/pack.js` checks exactly that. It also refuses a version without a new sheet, unless only `game` or `about` is different, and new sheets with nothing new on them. The check in the packs repository compares with the starters on the site, not with an earlier commit, so a file that was refused never becomes the measure for the next one. Nothing is published while it fails. The owner can let a repair through from the Actions page.
 
 A starter can also be opened as a file, by dropping it on the page or with **Open a starter file**. Recordings that begin with a saved game are left out, because a saved state holds parts of the game. `checkStarter` refuses pictures and states.
