@@ -97,7 +97,7 @@ export class Matcher {
         if (!best || dist < best.dist) best = { F, fl, ox, oy, got, dist };
       }
       if (!best) continue;
-      best.got.forEach(t => used.add(t));
+      best.got.forEach(t => used.add(t)); if (best.F.fx && !best.F.mid && best.got.length === best.F.pieces.length) best.F.mid = middle(c, best);
       const front = best.got.reduce((a, b) => a.order < b.order ? a : b);
       out.push({ F: best.F, fl: best.fl, x: best.ox, y: best.oy, order: front.order, prio: front.prio, pal: s.pal, orders: best.got.map(t => t.order) });
     }
@@ -171,6 +171,14 @@ export class Matcher {
     }
     return out;
   }
+}
+
+// The middle of what is drawn in a frame, seen without flips. Small things often sit in a corner of their sprite, and
+// effects should come from the thing itself.
+function middle(c, { F, fl, ox, oy, got }) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const [W, H] = F.frame.size;
+  for (const s of got) for (let y = 0; y < s.h * 8; y++) for (let x = 0; x < s.w * 8; x++) if (c.pixel(0, (s.tile + (x >> 3) * s.h + (y >> 3)) & 0x7ff, x & 7, y & 7)) { const X = s.x - ox + (s.hf ? s.w * 8 - 1 - x : x), Y = s.y - oy + (s.vf ? s.h * 8 - 1 - y : y); x0 = Math.min(x0, X); x1 = Math.max(x1, X + 1); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y + 1); }
+  if (x1 < x0) return [W / 2, H / 2]; const x = (x0 + x1) / 2, y = (y0 + y1) / 2; return [fl & 1 ? W - x : x, fl & 2 ? H - y : y];
 }
 
 function paletteDistance(ref, c, s) {

@@ -10,7 +10,7 @@ const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: 
 const engine = new Engine($('#classic'), $('#hd'));
 const phone = matchMedia('(pointer: coarse)').matches; // touch only: playing, without the Studio
 let booted; const boot = () => booted ??= engine.init();
-const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true, remember: false }), hd: () => S.mode === 'classic' && setMode('hd') });
+const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true, remember: false }), hd: () => S.mode === 'classic' && setMode('hd'), playing: () => (S.stack.length ? S.stack : S.due || []).find(o => o.exact) });
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
 const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') studio.draw(); return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
@@ -83,7 +83,7 @@ function usePacks(list, o) { const n = ++latest, run = before.then(() => n === l
 async function loadPacks(list, { remember: keep = true, quiet = false } = {}) {
   const cover = $('#cover'), text = cover.firstElementChild; if (!quiet) { cover.hidden = false; text.textContent = 'Loading the remaster'; }
   try {
-    const stack = []; for (const o of list) { o.pack ??= await openPackUrl(o.base); stack.push({ pack: o.pack, exact: o.exact }); }
+    const stack = [], taken = S.view === 'studio' && studio.p?.base; for (const o of list) { if (taken && o.id.replace(/^mine:/, '') === taken) continue; /* it is in the project */ o.pack ??= await openPackUrl(o.base); stack.push({ pack: o.pack, exact: o.exact }); }
     const mine = S.view === 'studio' && await studio.preview(); if (mine) stack.unshift(mine);
     await engine.setPacks(stack, p => { text.textContent = `Loading the remaster ${Math.round(p * 100)}%`; }); S.stack = list; if (keep) remember({ stack: list.map(o => o.id) });
   } finally { cover.hidden = true; }

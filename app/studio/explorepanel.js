@@ -41,7 +41,7 @@ export const Exploring = {
     } finally { if (this.run === run || !this.run) { run.close(); this.run = null; this.busy = null; this.draw(); } }
   },
   // Puts the project on a new or larger set.
-  async adopt(set) { const p = this.p, { segs, known } = p; await rebuild(p, set); p.segs = joinSegs([set.segs, segs]); p.known = mergeKnown(set.known, known); this.leader?.learn(p.known); this.sel = null; },
+  async adopt(set) { const p = this.p, { segs, known } = p; if (p.meta.asBefore) { delete p.meta.asBefore; delete p.meta.part; } await rebuild(p, set); p.segs = joinSegs([set.segs, segs]); p.known = mergeKnown(set.known, known); this.leader?.learn(p.known); this.sel = null; },
   // Sorts out what was played and plans extra sheets for it.
   async gather() {
     const f = this.leader; if (!f?.news || this.busy) return; await this.collectPlay(); this.busy = 'Sorting out what came by while you played.'; this.draw();

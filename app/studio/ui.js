@@ -3,19 +3,20 @@ import { h, $, toast, guard, download, pickFile } from '../dom.js';
 import * as P from './project.js';
 import * as db from '../store.js';
 import { Matcher } from '../hd/matcher.js';
-import { planPages, recognise } from './pages.js';
+import { planPages, rebuild, recognise } from './pages.js';
 import { makeStarter } from './starter.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
 import { Effecting } from './effectpanel.js';
 import { CONFIG } from '../config.js';
-import { CHANNELS, openPackZip } from '../hd/pack.js';
+import { CHANNELS, openPackZip, openPackUrl } from '../hd/pack.js';
 
 const STEPS = [['explore', 'Explore'], ['sheets', 'Paint'], ['music', 'Music'], ['pack', 'Finish']];
 const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
 
 export class Studio {
-  constructor(engine, { root, refresh, hd }) {
+  constructor(engine, { root, refresh, hd, playing }) {
+    this.playing = playing; // the remaster that is on in the player
     this.e = engine; this.hd = hd; this.root = root; this.refresh = async () => { await refresh(); this.tune(); }; /* settings that changed during the loading */ this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
     engine.addEventListener('frame', () => { if (this.on) this.outline(); });
     engine.addEventListener('loop', () => { if (this.on) this.draw(); }); engine.addEventListener('frame', () => { if (this.on && engine.reel) this.watch(); });
@@ -32,6 +33,22 @@ export class Studio {
   active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) this.collectPlay().catch(e => console.error(e)); }
   async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } if (part(step)) { await this.collectPlay(); await this.gather(); } this.step = step; this.draw(); this.outline(); }
   async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
+
+  // The project is separate from the remaster that is on. Without its art in the project, a saved file would lack it.
+  other() {
+    const o = this.playing?.(), p = this.p; if (!o || !p) return null; const id = o.id.replace(/^mine:/, ''); if (p.base === id || p.apart === id) return null;
+    return P.hasArt(p) && P.packId(p) === id ? null /* saved from this project */ : o;
+  }
+  async takeOver(o = this.other()) {
+    if (!o) return; const p = this.p; this.busy = `Putting ${o.name} in your project.`; this.draw();
+    try { o.pack ??= await openPackUrl(o.base); await this.still(async () => { await P.addRemaster(p, o.pack); if (p.set) await rebuild(p, p.set); else if (p.pages) planPages(p, 'extra-'); }); } finally { this.busy = null; this.draw(); }
+    if (this.p !== p) return; this.sel = null; this.changed(true); toast(`${o.name} is in your project now, with ${P.contents(p)}.`);
+  }
+  otherCard() {
+    const o = this.busy || this.run ? null : this.other(); if (!o) return ''; const own = P.contents(this.p);
+    return h('div', { class: 'ready' }, h('h2', {}, `Do you want to change ${o.name}?`), h('p', {}, `You are playing it, but its art is not in your Studio project. ${own === 'nothing yet' ? '' : `Your project holds ${own}, and that stays. `}Put it in your project to change it and to save a complete remaster.`),
+      h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(() => this.takeOver(o)) }, `Change ${o.name}`), h('button', { onclick: () => { this.p.apart = o.id.replace(/^mine:/, ''); this.changed(); } }, 'Make my own instead')));
+  }
 
   // call after every change
   changed(art) { clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); if (art) { this.index(); clearTimeout(this.artTimer); this.artTimer = setTimeout(guard(() => this.refresh()), 60); } clearTimeout(this.drawTimer); this.drawTimer = setTimeout(() => this.draw(), 0); }
@@ -85,7 +102,7 @@ export class Studio {
     r.replaceChildren(
       h('div', { class: 'steps' }, STEPS.map(([k, n]) => h('button', { 'aria-pressed': String(this.step === k || (k === 'sheets' && part(this.step))), disabled: !!this.busy, onclick: guard(() => this.go(k)) }, n))),
       !this.busy && part(this.step) && this.p.objects.length ? h('div', { class: 'parts' }, PARTS.map(([k, n]) => h('button', { class: 'link', 'aria-pressed': String(this.step === k), onclick: guard(() => this.go(k)) }, n))) : '',
-      h('div', { class: 'panel' }, this.busy ? this.explorePanel() : this[this.step + 'Panel']()));
+      this.otherCard(), h('div', { class: 'panel' }, this.busy ? this.explorePanel() : this[this.step + 'Panel']()));
     // keep the keyboard where it was, with anything typed since
     const b = was >= 0 && step === this.step ? parts()[was] : null; if (b && b.tagName === a.tagName && b.type === a.type) { if (typed !== null && a.tagName !== 'BUTTON' && b.type !== 'checkbox' && b.tagName !== 'SELECT') b.value = typed; b.focus({ preventScroll: true }); }
   }
@@ -167,11 +184,13 @@ export class Studio {
   packPanel() {
     if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));
     return [h('h2', {}, 'Finish'), h('div', { class: 'meter' }, h('i', { style: `width:${n}%` })), h('p', {}, `${n}% of what was found has new art. You can share it at any point; the rest stays original.`),
-      h('label', { class: 'field' }, h('span', {}, 'How much of the game was found, in %?'), h('input', { type: 'number', min: 1, max: 100, value: m.part ?? 100, onchange: e => { m.part = Math.max(1, Math.min(100, Math.round(+e.target.value) || 100)); this.changed(); } }), h('span', { class: 'fine' }, `A rough guess is fine. Players will see this remaster as ${P.finished(p)}% finished.`)),
+      h('label', { class: 'field' }, h('span', {}, 'How much of the game was found, in %?'), h('input', { type: 'number', min: 1, max: 100, value: m.part ?? 100, onchange: e => { delete m.asBefore; m.part = Math.max(1, Math.min(100, Math.round(+e.target.value) || 100)); this.changed(); } }), h('span', { class: 'fine' }, `A rough guess is fine. Players will see this remaster as ${P.finished(p)}% finished.`)),
       text('name', 'Name of your remaster', { placeholder: 'e.g. Candlelight edition' }), h('div', { class: 'pair' }, text('author', 'Your name'), text('version', 'Version')),
       h('div', { class: 'pair' }, h('label', { class: 'field' }, h('span', {}, 'Style'), h('select', { onchange: e => { m.style = e.target.value; this.changed(); } }, ['Faithful', 'Hand-painted', 'Modern', 'Cartoon', 'Music only', 'Other'].map(s => h('option', { selected: m.style === s }, s)))), text('licence', 'Licence of your art')),
       text('credits', 'Credits', { area: true, placeholder: 'Who made what, and which tools you used' }),
-      h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(async () => { if (!m.name || !m.author) throw new Error('Give your remaster a name and add your own name first.'); const r = await P.savePack(p); download(r.name, r.bytes); toast('Saved. Anyone with the same game can open this file.'); }) }, 'Save remaster')),
+      h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(async () => { if (!m.name || !m.author) throw new Error('Give your remaster a name and add your own name first.'); const o = this.other(); if (o && confirm(`${o.name} is on, but its art is not in your project. Put it in first?\n\nOK: your file will be the complete remaster, with your changes.\nCancel: your file will only hold what you made yourself (${P.contents(p)}).`)) await this.takeOver(o);
+        toast('Putting the file together...'); const r = await this.still(() => P.savePack(p)); download(r.name, r.bytes); toast(`Saved, with ${P.contents(p)}. Anyone with the same game can open this file.`); }) }, 'Save remaster')),
+      h('p', { class: 'fine' }, `The file will hold ${P.contents(p)}.${p.base ? ' If the remaster is on GitHub already, replace its whole folder with what is in the zip, not only pack.json.' : ''}`),
       p.segs.length ? [h('h3', {}, 'Help others with this game'), ...this.starterPart()] : null,
       h('h3', {}, 'Keep your work safe'), h('p', { class: 'fine' }, 'The project saves itself in this browser. Clearing your browser data removes it, so keep a project file too. It contains original artwork and a saved game, so don\'t share it.'),
       h('div', { class: 'row' }, h('button', { onclick: guard(async () => download(P.slug(p.rom.title) + '-project.zip', await P.saveProject(p))) }, 'Save project file'), h('button', { onclick: guard(async () => { const [f] = await pickFile('.zip'); if (!f) return; const b = new Uint8Array(await f.arrayBuffer()), q = P.openProject(b); if (q) return this.useProject(q); const pack = await openPackZip(b); if ((p.objects.some(P.doneFrames) || p.scenes.some(s => s.image)) && !confirm('Replace the current project with this remaster?')) return; this.leave(); this.p = await P.fromPack(p.rom, pack); this.sel = null; this.step = 'objects'; this.changed(true); }) }, 'Open project or remaster')),

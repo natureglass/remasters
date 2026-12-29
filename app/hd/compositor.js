@@ -65,10 +65,13 @@ vec4 light(vec3 c, float k) { return vec4(c * k, clamp(max(c.r, max(c.g, c.b)) *
 vec4 particle(uint shape, vec2 u, float t, float k, float seed, uvec4 B) {
   float r = length(u); vec2 at = u * 1.7 + seed * vec2(0.37, 0.91);
   if (shape == 0u) { float g = max(0.0, 1.0 - r); return light(mix(rgb(B.y), rgb(B.x), g * g * g), g * g * k); }
+  float even = float(B.w) / 255.0; // 1: a smooth light instead of fire
   if (shape == 1u) {
-    float n = clouds(at - vec2(0.0, t * 0.9)), e = r + (n - 0.5) * 0.95 + t * t * 0.85, d = 1.0 - smoothstep(0.45, 0.8, e); if (d <= 0.0) return vec4(0.0);
-    float m = clouds(at * 1.9 + vec2(3.7, t * 1.3)), h = clamp((1.0 - e) * 1.25 * (1.0 - t * 0.7) + (m - 0.5) * 0.9 + 0.08, 0.0, 1.0), a = d * (1.0 - smoothstep(0.7, 1.0, t)) * k; vec3 c = ramp(h, B);
-    return vec4(c * a * (0.8 + 0.4 * h), a * (1.0 - 0.2 * h));
+    float g = max(0.0, 1.0 - r), q = g * (1.15 - t * 0.6); vec3 s = mix(rgb(B.z), rgb(B.y), smoothstep(0.02, 0.4, q)); s = mix(s, rgb(B.x), smoothstep(0.4, 0.95, q) * (1.0 - t) * (1.0 - t));
+    vec4 calm = light(s, g * g * (3.0 - 2.0 * g) * (1.0 - t) * 0.8 * k); if (even >= 1.0) return calm;
+    float n = clouds(at - vec2(0.0, t * 0.9)), e = r + (n - 0.5) * 0.95 * (1.0 - even) + t * t * 0.85, d = 1.0 - smoothstep(0.45 - 0.3 * even, 0.8, e); if (d <= 0.0) return calm * even;
+    float m = clouds(at * 1.9 + vec2(3.7, t * 1.3)), h = clamp((1.0 - e) * 1.25 * (1.0 - t * 0.7) + (m - 0.5) * 0.9 * (1.0 - even) + 0.08, 0.0, 1.0), a = d * (1.0 - smoothstep(0.7, 1.0, t)) * k; vec3 c = ramp(h, B);
+    return mix(vec4(c * a * (0.8 + 0.4 * h), a * (1.0 - 0.2 * h)), calm, even);
   }
   if (shape == 2u) {
     float n = clouds(at + vec2(0.0, t * 0.7)), d = 1.0 - smoothstep(0.35, 0.95, r + (n - 0.5) * 0.8), a = d * k * smoothstep(0.0, 0.15, t) * (1.0 - t) * (1.0 - t * 0.4);
@@ -338,7 +341,7 @@ export class Compositor {
     quads.sort((p, q) => q.order - p.order || (p.f ? 1 : 0) - (q.f ? 1 : 0) || (p.o ? 1 : 0) - (q.o ? 1 : 0));
     const { aRect: R, aA: A, aB: B, aC: C } = this.inst; let n = 0;
     for (const q of quads) { if (n >= this.MAX) break; const i = n * 4;
-      if (q.f) { const f = q.f; R.set([f.x - f.w / 2, f.y - f.h / 2, f.w, f.h], i); A.set([2, f.order, f.shape, f.seed], i); B.set([f.c[0], f.c[1], f.c[2], 0], i); C.set([f.age, f.turn, f.prio, f.k], i); }
+      if (q.f) { const f = q.f; R.set([f.x - f.w / 2, f.y - f.h / 2, f.w, f.h], i); A.set([2, f.order, f.shape, f.seed], i); B.set([f.c[0], f.c[1], f.c[2], Math.round((f.even || 0) * 255)], i); C.set([f.age, f.turn, f.prio, f.k], i); }
       else if (!q.o) { R.set([(q.a >>> 16) - 128, q.y, ((q.size >> 2) + 1) * 8, ((q.size & 3) + 1) * 8], i); A.set([0, q.a & 0xffff, q.size, q.n], i); C.set([0, 0, 0, 0], i); }
       else { const o = q.o, F = o.F, h = F.hd[o.pic], w = h.w / h.scale, hh = h.h / h.scale, [W, H] = F.frame.size, [ax, ay] = F.frame.at, fx = o.fl & 1, fy = o.fl >> 1;
         R.set([o.x + (fx ? W - ax - w : ax), o.y + (fy ? H - ay - hh : ay), w, hh], i); A.set([1, o.order, h.page, tintRow(F.ref, o.pal)], i); B.set([h.x, h.y, h.w, h.h], i); C.set([fx, fy, o.prio, 0], i); }

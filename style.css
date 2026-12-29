@@ -85,7 +85,7 @@ fieldset { border: 0; padding: 0; margin: 0; } legend { font-weight: 560; font-s
 @media (prefers-reduced-motion: no-preference) { button { transition: background-color .12s; } }
 
 details { border-top: 1px solid var(--line); padding: .6rem 0; } summary { cursor: pointer; font-weight: 600; min-height: 34px; } .sheets { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .8rem; list-style: none; padding: 0; margin: .5rem 0; } .sheets li { display: grid; gap: .35rem; align-content: start; } .sheet { aspect-ratio: 1; background: #f0f; overflow: hidden; }
-.ready { background: var(--sheet); padding: 1rem; border-radius: 4px; display: grid; gap: .55rem; justify-items: start; }
+.steps ~ .ready { margin: .2rem 0 1rem; } .ready { background: var(--sheet); padding: 1rem; border-radius: 4px; display: grid; gap: .55rem; justify-items: start; }
 #look { width: 100%; max-width: 320px; image-rendering: pixelated; background: #000; display: block; }
 #found { display: grid; gap: .5rem; } .bar { display: grid; grid-template-columns: 6.2rem 1fr 4.2rem; gap: .7rem; align-items: center; } .bar .meter { height: 12px; } .bar .meter i { transition: width .4s; } .bar strong { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
 .panel > .shelf { margin-top: 1rem; } .parts { display: flex; flex-wrap: wrap; font-size: .94rem; gap: .2rem .7rem; padding-bottom: .1rem; } .parts .link { min-height: 34px; } .parts .link[aria-pressed=true] { font-weight: 700; text-decoration-thickness: 3px; text-decoration-color: var(--now); }

@@ -63,7 +63,7 @@ export const canvas = (w, h) => { const c = document.createElement('canvas'); c.
 export const toBlob = c => new Promise((y, n) => c.toBlob(b => b ? y(b) : n(new Error('The picture is too large for this browser')), 'image/png'));
 // Shared packs use WebP where the browser can write it: a fraction of the size, with no visible loss.
 async function packed(c) { if (Math.max(c.width, c.height) <= 16383) { const b = await new Promise(y => c.toBlob(y, 'image/webp', 0.93)); if (b?.type === 'image/webp') return [b, 'webp']; } return [await toBlob(c), 'png']; }
-async function packedBlob(b) { const m = await createImageBitmap(b), c = canvas(m.width, m.height); c.getContext('2d').drawImage(m, 0, 0); m.close(); return packed(c); }
+async function packedBlob(b) { const t = String.fromCharCode(...new Uint8Array(await b.slice(0, 12).arrayBuffer())); if (/^RIFF[^]{4}WEBP/.test(t)) return [b, 'webp']; /* already packed: again would only cost quality */ const m = await createImageBitmap(b), c = canvas(m.width, m.height); c.getContext('2d').drawImage(m, 0, 0); m.close(); return packed(c); }
 export function original(o, w = o.size[0], h = o.size[1]) { const c = canvas(w, h); if (o.px) c.getContext('2d').putImageData(new ImageData(paint(o.px, o.palette, w, h), w, h), 0, 0); return c; }
 export const cellSize = (f, S) => [(f.size[0] + MARGIN * 2) * S, (f.size[1] + MARGIN * 2) * S];
 // Phones refuse pictures over about 16 million pixels, so very large levels use a lower scale.
@@ -171,7 +171,8 @@ export function coverage(p) {
 export const slug = s => (s || 'remaster').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'remaster';
 
 // The recordings may only show part of the game, so the share the author gives is taken into account.
-export const finished = p => Math.round(coverage(p) * (p.meta.part ?? 100) / 100);
+// A remaster that was put in the project is at least as finished as its author said.
+export const finished = p => Math.max(p.baseShare || 0, Math.round(coverage(p) * (p.meta.part ?? 100) / 100));
 
 // A project knows the frames of an effect by what is on them, because frames can move to another place. In a pack
 // they are numbered: "hero 1-4".
@@ -182,9 +183,10 @@ export const tidyEffects = p => { if (p.effects?.some(f => !f.keys)) p.effects =
 export const keyedEffects = (p, list) => list.map(({ object, ...f }) => ({ ...f, keys: [].concat(object).map(partOf).filter(Boolean).flatMap(q => (p.objects.find(o => o.id === q.id)?.frames || []).slice(q.from - 1, q.to).map(e => e.key)) }));
 
 // sheets: gather an object's pictures on one sheet (for saving); otherwise keep them apart (for quick previews)
+export const packId = p => slug([p.rom.title, p.meta.name, p.meta.author].filter(Boolean).join(' '));
 export async function buildPack(p, { sheets = false } = {}) {
   const S = p.scale, files = {}, m = p.meta, fx = effectList(p), alive = new Set(fx.flatMap(f => f.object.map(t => t.split(' ')[0])));
-  const json = { format: FORMAT, id: slug([p.rom.title, m.name, m.author].filter(Boolean).join(' ')), name: m.name || 'Untitled remaster', version: m.version || '1.0.0', game: p.rom.title || 'Unknown game', author: m.author || 'Unknown', licence: m.licence || 'Not stated', style: m.style, credits: m.credits, scale: S, coverage: finished(p), roms: [{ label: p.rom.label || 'Original', sha256: p.rom.sha256 }], objects: [], scenes: [], music: [] };
+  const json = { format: FORMAT, id: packId(p), name: m.name || 'Untitled remaster', version: m.version || '1.0.0', game: p.rom.title || 'Unknown game', author: m.author || 'Unknown', licence: m.licence || 'Not stated', style: m.style, credits: m.credits, scale: S, coverage: finished(p), roms: [{ label: p.rom.label || 'Original', sha256: p.rom.sha256 }], objects: [], scenes: [], music: [] };
   for (const o of p.objects) {
     const frames = [], live = alive.has(o.id); if (!doneFrames(o)) { if (live) json.objects.push({ id: o.id, name: o.name, frames: o.frames.map(f => ({ pieces: f.pieces, size: f.size, at: [0, 0], colors: f.colors })) }); continue; } let L, at;
     if (sheets) { L = layout(o, S); const [b, x] = await packed(await objectSheet(o, S, { guides: false })); at = `img/${o.id}.${x}`; files[at] = b; }
@@ -248,10 +250,33 @@ export function openProject(bytes) {
   if (p.v !== VERSION) throw new Error('This project file was made with an older version of the Studio and can\'t be opened any more.'); return tidyEffects(p);
 }
 // Continues from someone's finished pack (or your own, when the project file is lost).
+// What a project holds, in words.
+export function contents(p) {
+  const n = (k, one, more = one + 's') => k ? [`${k} ${k === 1 ? one : more}`] : [], l = [...n(p.objects.reduce((a, o) => a + doneFrames(o), 0), 'painted picture'), ...n(p.scenes.filter(s => s.image).length, 'background'), ...n(p.tiles.filter(t => t.blob).length, 'loose tile'), ...n(effectList(p).length, 'effect'), ...n(p.music.length, 'piece of music', 'pieces of music')];
+  return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0] || 'nothing yet';
+}
+export const hasArt = p => p.objects.some(doneFrames) || p.scenes.some(s => s.image) || p.tiles.some(t => t.blob);
+// Puts a finished remaster into a project. What was already made in the project wins.
+export async function addRemaster(p, pack) {
+  const q = await fromPack(p.rom, pack); if (hasArt(p) && p.scale !== q.scale) throw new Error(`Your project is drawn at ${p.scale}x and ${q.meta.name} at ${q.scale}x, so they can't be put together.`); p.scale = q.scale;
+  const mine = new Map(p.objects.flatMap(o => o.frames.map(f => [f.key, [o, f]]))), own = new Set((p.effects || []).flatMap(f => f.keys)), named = s => !/^(Object|Background) \d+$/.test(s.name);
+  for (const o of q.objects) {
+    const more = []; let home = p.objects.find(x => x.id === o.id); for (const f of o.frames) { const m = mine.get(f.key); if (!m) { more.push(f); continue; } home ??= m[0]; if (!named(m[0]) && named(o)) m[0].name = o.name; m[0].when ??= o.when; if (!m[1].hd.some(Boolean) && f.hd.some(Boolean)) Object.assign(m[1], { hd: f.hd, count: f.count, ticks: f.ticks, loop: f.loop }); }
+    if (more.length) { if (home) home.frames.push(...more); else p.objects.push({ ...o, frames: more }); }
+  }
+  for (const s of q.scenes) { const m = p.scenes.find(x => x.id === s.id); if (!m) p.scenes.push(s); else { if (!named(m) && named(s)) m.name = s.name; m.when ??= s.when; if (!m.image) { m.image = s.image; m.painted = undefined; if (s.scale) m.scale = s.scale; } } }
+  for (const t of q.tiles) { const m = p.tiles.find(x => x.h === t.h); if (!m) p.tiles.push(t); else m.blob ??= t.blob; }
+  p.effects = [...(q.effects || []).map(f => ({ ...f, keys: f.keys.filter(k => !own.has(k)) })).filter(f => f.keys.length), ...(p.effects || [])]; for (const m of q.music) if (!p.music.some(x => x.name === m.name)) p.music.push(m);
+  if (p.removed) { const back = new Set(q.objects.flatMap(o => o.frames.map(f => f.key))); p.removed = p.removed.filter(k => !back.has(k)); }
+  const m = p.meta; p.meta = { ...q.meta, name: m.name || q.meta.name, author: m.author || q.meta.author, credits: m.credits || q.meta.credits, version: next(q.meta.version, m.version) }; if (m.part !== undefined || p.known) { p.meta.part = m.part; delete p.meta.asBefore; }
+  p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
+}
+// A changed remaster gets a new version, so 1.0.0 becomes 1.0.1. Whatever is higher already stays.
+const next = (v, mine) => { const a = /^(\d+)\.(\d+)\.(\d+)$/.exec(v || ''), b = /^(\d+)\.(\d+)\.(\d+)$/.exec(mine || ''); if (!a) return v || mine; const up = [a[1], a[2], +a[3] + 1].map(Number); return b && (b[1] - up[0] || b[2] - up[1] || b[3] - up[2]) > 0 ? mine : up.join('.'); };
 export async function fromPack(rom, pack) {
   const p = newProject(rom), j = pack.json, cache = new Map(), S = p.scale = j.scale;
   const bmp = async f => { if (!cache.has(f)) cache.set(f, await createImageBitmap(await pack.file(f))); return cache.get(f); };
-  Object.assign(p.meta, { name: j.name, author: j.author, version: j.version, licence: j.licence, style: j.style || 'Faithful', credits: j.credits || '' });
+  Object.assign(p.meta, { name: j.name, author: j.author, version: j.version, licence: j.licence, style: j.style || 'Faithful', credits: j.credits || '', part: j.coverage || 100, asBefore: true }); p.base = j.id; p.baseShare = j.coverage || 0; // asBefore: the share its author gave, until the Studio knows the game
   for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd || []) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length || 1, hd: hd.length ? hd : [null], seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when }); }
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
   if (j.effects) p.effects = keyedEffects(p, j.effects);

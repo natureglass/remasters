@@ -14,7 +14,7 @@ export const Effecting = {
   // Shows a change of the settings at once. Which objects take part is another matter: that goes through changed(true).
   tune() { if (this.mine && this.e.stack[0]?.pack === this.mine) this.e.retune(P.effectList(this.p)); },
   addEffect(o, effect) {
-    const f = { effect, ...START[effect], keys: o.frames.map(q => q.key) }; (this.p.effects ??= []).push(f); this.hd?.(); this.changed(true);
+    const f = { effect, ...START[effect], keys: o.frames.map(q => q.key) }; if (effect === 'trail' && o.frames.every(q => Math.max(...q.size) <= 16)) f.rough = 0; /* small things look best with a smooth one */ (this.p.effects ??= []).push(f); this.hd?.(); this.changed(true);
     if (this.moment(f, o)) guard(() => this.loop(f, o))();
   },
   dropEffect(f) { if (this.looped === f) this.e.unloop(); this.p.effects = this.p.effects.filter(x => x !== f); this.adding = null; this.changed(true); },
@@ -56,14 +56,17 @@ export const Effecting = {
   effectBlock(o, f) {
     const p = this.p, d = KINDS[f.effect], on = o.frames.filter(q => f.keys.includes(q.key)).length, hz = this.e.hz || 60, sec = v => (v / hz).toFixed(1) + ' s', colors = f.colors || d.colors, others = p.objects.filter(x => x !== o && x.frames.some(q => f.keys.includes(q.key))), looping = this.e.reel && this.looped === f;
     const slide = (name, k, min, max, step, was, show) => { const out = h('output', {}, show(f[k] ?? was)); return h('label', { class: 'slide' }, h('span', {}, name), h('input', { type: 'range', min, max, step, value: f[k] ?? was, oninput: e => { f[k] = +e.target.value; out.textContent = show(f[k]); this.tune(); }, onchange: () => this.changed() }), out); };
+    const far = Math.min(128, Math.max(8, ...o.frames.map(q => Math.max(...q.size)))), px = v => v ? `${v > 0 ? '+' : ''}${v} px` : 'middle';
     const pct = v => Math.round(v * 100) + '%', box = (name, on, set) => h('label', {}, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); this.tune(); this.changed(); } }), name);
     const paint = c => { f.colors = c; this.tune(); };
     return h('div', { class: 'frame effect' }, h('div', { class: 'top' }, h('h4', {}, NAMES[f.effect]), looping ? h('button', { onclick: () => this.e.unloop() }, 'Stop repeating') : this.moment(f, o) ? h('button', { onclick: guard(() => this.loop(f, o)) }, 'Repeat this moment') : null),
       slide('Size', 'size', 0.2, 3, 0.05, 1, pct),
       f.effect === 'glow' ? [slide('Brightness', 'strength', 0.1, 1.6, 0.05, 0.7, pct), slide('Pulse', 'time', 4, 120, 2, d.time, sec)] : slide(f.effect === 'trail' ? 'Length' : 'Lasts', 'time', f.effect === 'trail' ? 6 : 12, f.effect === 'trail' ? 80 : 150, 1, d.time, sec),
+      f.effect === 'trail' ? slide('Roughness', 'rough', 0, 1, 0.05, 1, pct) : null,
       h('div', { class: 'paints' }, Object.entries(PAINTS).map(([n, c]) => h('button', { title: n, 'aria-label': `${n} colours`, 'aria-pressed': String(c.join() === colors.join()), style: `background:linear-gradient(90deg,${c.map((x, i) => `#${x} ${i * 33.4}% ${(i + 1) * 33.4}%`).join()})`, onclick: () => { paint(c); this.changed(); } })),
         ['Hot', 'Middle', 'Cool'].map((n, i) => h('input', { type: 'color', title: `${n} colour`, 'aria-label': `${n} colour`, value: '#' + colors[i], oninput: e => { const c = [...(f.colors || d.colors)]; c[i] = e.target.value.slice(1).toLowerCase(); paint(c); }, onchange: () => this.changed() }))),
       f.effect === 'trail' ? h('label', {}, 'Direction', h('select', { onchange: e => { if (e.target.value === '') delete f.angle; else f.angle = +e.target.value; this.tune(); this.changed(); } }, (f.angle === undefined || f.angle in WAYS ? [] : [[f.angle, `${f.angle} degrees`]]).concat(Object.entries(WAYS).sort((a, b) => (a[0] !== '') - (b[0] !== ''))).map(([v, n]) => h('option', { value: v, selected: String(f.angle ?? '') === String(v) }, n)))) : null,
+      slide('Sideways', 'x', -far, far, 0.5, 0, px), slide('Up or down', 'y', -far, far, 0.5, 0, px),
       f.effect === 'explosion' ? h('label', {}, 'Starts when the object', h('select', { onchange: e => { f.on = e.target.value; if (f.on === 'gone') delete f.hide; this.changed(true); } }, [['appear', 'appears'], ['gone', 'disappears']].map(([v, n]) => h('option', { value: v, selected: (f.on || 'appear') === v }, n)))) : null,
       h('div', { class: 'chips' }, f.effect === 'trail' ? box('Smoke', f.smoke !== false, v => { if (v) delete f.smoke; else f.smoke = false; }) : null, box('Hide the object itself', !!f.hide, v => { if (v) f.hide = true; else delete f.hide; })),
       o.frames.length > 1 ? h('details', { open: this.unfolded === f, ontoggle: e => { if (e.target.open) this.unfolded = f; else if (this.unfolded === f) this.unfolded = null; } }, h('summary', {}, on === o.frames.length ? `On all ${on} frames` : `On ${on} of ${o.frames.length} frames`), h('div', { class: 'picks' }, o.frames.map((q, i) => h('button', { 'aria-pressed': String(f.keys.includes(q.key)), 'aria-label': `Frame ${i + 1}`, onclick: () => this.toggleIn(f, o, [q]) }, this.thumb(q))))) : null,
