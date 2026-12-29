@@ -193,15 +193,18 @@ export class Studio {
     const p = this.p, m = p.meta, s = this.starters?.()[0], n = !s ? 0 : p.set?.kind === 'starter' ? p.pages.filter(g => !g.spare).length - s.sheets : -1, say = t => h('p', { class: 'fine' }, t), sheets = n === 1 ? 'new sheet' : `${n} new sheets`;
     if (this.fetching) return [say('The official sheets of this game are on their way. After that, you can share what you found that isn\'t on them yet.')]; if (n < 0) return [say('This game already has official sheets. Load them first under Explore.')];
     if (s && !n) return [say('You have all the official sheets of this game. When you find something that isn\'t on them yet, you can add it for everybody here.')];
-    const where = `${CONFIG.packsUrl}/upload/main/${s ? s.path.split('/').slice(0, -1).join('/') : 'starters/' + P.slug(p.rom.title)}`;
-    return [say(s ? `You found things that aren't on the official sheets yet. Add them, and everybody who paints this game gets them too. The official sheets stay as they are, and yours come after them.` : 'Nobody has shared this game yet. Save a starter and add it on GitHub, and your sheets become the official ones: everybody who paints this game will have the same. It is a list of what is in the game, as text and without any graphics.'),
-      h('div', { class: 'row' }, h('button', { onclick: guard(() => s ? this.addSheets() : this.saveStarter()) }, s ? `Add my ${sheets} to the official list` : 'Save starter')),
-      this.shared === p.rom.sha256 ? h('p', {}, 'Saved as ', h('code', {}, 'starter.json'), '. Now ', h('a', { href: where, target: '_blank', rel: 'noopener' }, 'open the page on GitHub'), ', drop the file there and send it in. It is checked by itself, and looked at before everybody gets it.') : null];
+    const where = this.uploadPage();
+    return [say(s ? `You found things that aren't on the official sheets yet. Add them, and everybody who paints this game gets them too. The official sheets stay as they are, and yours come after them.` : 'Nobody has shared this game yet. Share your list on GitHub, and your sheets become the official ones: everybody who paints this game will have the same. It is a list of what is in the game, as text and without any graphics.'),
+      h('div', { class: 'row' }, h('button', { onclick: guard(() => s ? this.addSheets() : this.saveStarter()) }, s ? `Add my ${sheets} to the official list` : 'Share my sheets')),
+      this.shared === p.rom.sha256 ? h('div', { class: 'ready' }, h('p', {}, h('b', {}, 'Saved. Now send it in:')), h('ol', { class: 'how' }, h('li', {}, 'Go to ', h('a', { href: where, target: '_blank', rel: 'noopener' }, 'the page on GitHub'), '. You need a free account there. The first time, GitHub asks to make a copy for you (a fork): agree to that.'), h('li', {}, 'Drop the file ', h('code', {}, 'starter.json'), ' from your downloads on it. A name such as ', h('code', {}, 'starter (1).json'), ' is fine too.'), h('li', {}, 'Press the green button at the bottom, and once more on the next page if there is one.')), h('p', { class: 'fine' }, 'It is checked by itself, and looked at before everybody gets it.')) : null];
   }
+  uploadPage() { const s = this.starters?.()[0]; return `${CONFIG.packsUrl}/upload/main/${s ? s.path.split('/').slice(0, -1).join('/') : 'starters/' + P.slug(this.p.rom.title)}`; }
+  // Saves the file and opens the page to send it in. When the browser holds that page back, the steps have a link.
+  send(j, text) { download('starter.json', JSON.stringify(j)); this.shared = this.p.rom.sha256; toast(text); this.draw(); const w = window.open(this.uploadPage(), '_blank'); if (w) w.opener = null; }
   named() { if (!this.p.meta.author) throw new Error('Add your name first. It becomes part of the file.'); return this.p.meta.author; }
   async saveStarter() {
     const p = this.p, author = this.named(); await this.settle(); if (!p.pages?.length) throw new Error('Explore the game first.'); const j = makeStarter(p, { game: p.rom.title, author });
-    download('starter.json', JSON.stringify(j)); this.shared = p.rom.sha256; toast(`Saved, with ${j.sheets.length} sheets.`); this.draw();
+    this.send(j, `Saved, with ${j.sheets.length} sheets.`);
   }
   // On top of the newest list, so that nobody's additions get lost.
   async addSheets() {
@@ -209,7 +212,7 @@ export class Studio {
     if (this.pending()) { toast('There are newer official sheets. Those come in first.'); await this.fetchOfficial(); } if (this.p !== p) return; const s = this.starters()[0], base = await this.readStarter(s), codes = new Set((p.set?.pages || []).map(g => g.code));
     if (!base.sheets.every(g => codes.has(g.code))) throw new Error('The official sheets have to be in your project first. Load them under Explore.');
     const j = growStarter(base, p, { author }), more = j.sheets.length - base.sheets.length; if (!more) { this.draw(); return toast(p.pages.some(g => !g.spare && !codes.has(g.code)) ? 'What you found came from a saved game, so others can\'t repeat it. Play there from the start of the game, and it counts.' : 'Everything you found is on the official sheets already.'); }
-    const bad = [...checkStarter(j), ...checkGrown(base, j)]; if (bad.length) throw new Error(`The list could not be saved: ${bad[0]}.`); download('starter.json', JSON.stringify(j)); this.shared = p.rom.sha256; toast(`Saved. This adds ${grownBy(base, j)}.`); this.draw();
+    const bad = [...checkStarter(j), ...checkGrown(base, j)]; if (bad.length) throw new Error(`The list could not be saved: ${bad[0]}.`); this.send(j, `Saved. This adds ${grownBy(base, j)}.`);
   }
   packPanel() {
     if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));

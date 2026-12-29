@@ -48,7 +48,7 @@ A painted sheet is found by its code. Without one, it is recognised by its outli
 
 ## Starters
 
-A starter saves people the exploring, and it is the official set of sheets for a game. It lists what is in there: every sprite and animation, the levels, moving scenery, and the plan for the sheets. It contains no graphics. **Save starter** under Finish writes one, and the Studio loads it by itself for everyone who opens the same ROM.
+A starter saves people the exploring, and it is the official set of sheets for a game. It lists what is in there: every sprite and animation, the levels, moving scenery, and the plan for the sheets. It contains no graphics. **Share my sheets** under Finish writes one, and the Studio loads it by itself for everyone who opens the same ROM.
 
 - **objects, scenes, tiles, walls**: which pieces, by fingerprint, make up each sprite, map and animated spot, with their colours (see [pack-format.md](pack-format.md)).
 - **sheets**: what goes where, with the name and code of each sheet. Maps and scenery with `old` are only there because an older sheet shows them.
