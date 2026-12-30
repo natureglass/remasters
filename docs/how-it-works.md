@@ -59,6 +59,8 @@ Many games move things every second or third frame only. Xenon 2 does it every t
 
 `app/hd/effects.js` follows the sprites that have an effect from frame to frame. Many games make sprites flicker, so one only counts as gone after four frames without it. Every particle is worked out from the frame it started at and a seed, without a simulation that has to keep running. `compositor.js` draws them in the same pass as the sprites, in the order of the hardware, with shapes made by the shader. The settings are in [the pack format](pack-format.md#effects).
 
+A flame is a single shape instead of many particles, so it can't drift apart. It looks for the larger object that it sits on and keeps its place there (`ride`). Games make flames hop a few pixels to let them flicker, and that is evened out: the shader does the flickering. A flame that the game flips, for example when a ship brakes, goes out at one place and starts at the other.
+
 In the Studio (`app/studio/effectpanel.js`), an effect remembers its frames by what is on them, so it stays with them when frames move to another object. To show an effect, the worker replays a recording up to a moment, keeps a snapshot of the console, and goes back to that snapshot again and again. New settings go straight to the matcher (`retune`), without loading any art.
 
 ## Phones

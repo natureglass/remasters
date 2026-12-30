@@ -80,6 +80,14 @@ vec4 particle(uint shape, vec2 u, float t, float k, float seed, uvec4 B) {
   }
   if (shape == 3u) { float w = 1.0 - abs(u.y), l = smoothstep(-1.0, 0.75, u.x) * (1.0 - smoothstep(0.75, 1.0, u.x)); return light(mix(rgb(B.y), rgb(B.x), l * w), w * l * 1.5 * (1.0 - t * t) * k); }
   if (shape == 4u) { float w = 0.05 + 0.16 * (1.0 - t), g = max(0.0, 1.0 - abs(r - 0.82) / w); return light(mix(rgb(B.y), rgb(B.x), 0.5), g * g * k * (0.75 + 0.5 * noise(u * 5.0 + seed))); }
+  if (shape == 6u) { // a jet: from the middle upwards, and the whole is turned. B.w holds length, width, how far the tip leans, and how wild it is
+    vec4 q = vec4(B.w & 255u, (B.w >> 8) & 255u, (B.w >> 16) & 255u, B.w >> 24) / 255.0; float R = q.w, T = t * 60.0;
+    float beat = noise(vec2(T * 0.21, seed)) * 0.65 + noise(vec2(T * 0.55, seed + 9.0)) * 0.35, L = max(0.01, q.x * (1.0 + R * (beat - 0.62) * 0.9)), a = -u.y / L, lean = (q.z * 2.0 - 1.0) * a * abs(a);
+    float s = (u.x - lean) / max(0.004, q.y * 0.5), z = max(a, 0.0); s += (noise(vec2(z * 3.2 - T * 0.16, seed * 1.7)) - 0.5) * 2.4 * R * z; s += (noise(vec2(z * 7.0 - T * 0.31, seed * 3.1 + s)) - 0.5) * 0.9 * R * smoothstep(0.1, 0.7, z);
+    float body = mix(0.72, 1.0, smoothstep(0.0, 0.22, z)) * sqrt(max(0.0, 1.0 - z)) * (1.0 - 0.35 * z), e = a < 0.0 ? length(vec2(s / 0.72, a * L / max(0.004, q.y * 0.36))) : abs(s) / max(0.02, body); if (e >= 1.6 || a > 1.0) return vec4(0.0);
+    float in_ = 1.0 - smoothstep(0.25, 1.0, e), h = clamp((1.0 - e * 0.62) * (1.12 - z * 0.95), 0.0, 1.0), A = in_ * (1.0 - smoothstep(0.55, 1.0, z) * 0.75), halo = max(0.0, 1.0 - e / 1.6); vec3 c = mix(rgb(B.z), rgb(B.y), smoothstep(0.08, 0.42, h)); c = mix(c, rgb(B.x), smoothstep(0.45, 0.82, h));
+    return vec4(c * A * 1.05, A * 0.8) * k + light(rgb(B.y), halo * halo * 0.28 * (1.0 - z) * k);
+  }
   float g = max(0.0, 1.0 - r), s = max(0.0, 1.0 - abs(u.x) * 14.0 * (0.3 + r)) + max(0.0, 1.0 - abs(u.y) * 14.0 * (0.3 + r)); return light(rgb(B.x), (g * g * 1.6 + s * g * 0.8) * k);
 }`;
 const SPRITE_FS = COMMON + FX + `
@@ -353,7 +361,7 @@ export class Compositor {
     quads.sort((p, q) => q.order - p.order || (p.f ? 1 : 0) - (q.f ? 1 : 0) || (p.o ? 1 : 0) - (q.o ? 1 : 0));
     const { aRect: R, aA: A, aB: B, aC: C, aD: D } = this.inst; let n = 0; D.fill(0);
     for (const q of quads) { if (n >= this.MAX) break; const i = n * 4;
-      if (q.f) { const f = q.f; R.set([f.x - f.w / 2, f.y - f.h / 2, f.w, f.h], i); A.set([2, f.order, f.shape, f.seed], i); B.set([f.c[0], f.c[1], f.c[2], Math.round((f.even || 0) * 255)], i); C.set([f.age, f.turn, f.prio, f.k], i); }
+      if (q.f) { const f = q.f; R.set([f.x - f.w / 2, f.y - f.h / 2, f.w, f.h], i); A.set([2, f.order, f.shape, f.seed], i); B.set([f.c[0], f.c[1], f.c[2], f.parts ? (f.parts[0] | f.parts[1] << 8 | f.parts[2] << 16 | f.parts[3] << 24) >>> 0 : Math.round((f.even || 0) * 255)], i); C.set([f.age, f.turn, f.prio, f.k], i); }
       else if (!q.o) { R.set([(q.a >>> 16) - 128, q.y, ((q.size >> 2) + 1) * 8, ((q.size & 3) + 1) * 8], i); A.set([0, q.a & 0xffff, q.size, q.n], i); C.set([0, 0, 0, 0], i); if (way) { D[i] = way.spr[q.order * 2]; D[i + 1] = way.spr[q.order * 2 + 1]; } }
       else { const o = q.o, F = o.F, h = F.hd[o.pic], w = h.w / h.scale, hh = h.h / h.scale, [W, H] = F.frame.size, [ax, ay] = F.frame.at, fx = o.fl & 1, fy = o.fl >> 1;
         R.set([o.x + (fx ? W - ax - w : ax), o.y + (fy ? H - ay - hh : ay), w, hh], i); A.set([1, o.order, h.page, tintRow(F.ref, o.pal)], i); B.set([h.x, h.y, h.w, h.h], i); C.set([fx, fy, o.prio, 0], i); D[i] = o.dx || 0; D[i + 1] = o.dy || 0; }

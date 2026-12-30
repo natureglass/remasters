@@ -4,10 +4,18 @@ import * as P from './project.js';
 import { KINDS } from '../hd/effects.js';
 import { path } from './tree.js';
 
-const NAMES = { explosion: 'Explosion', trail: 'Trail', glow: 'Glow' };
+const NAMES = { explosion: 'Explosion', trail: 'Trail', flame: 'Flame', glow: 'Glow' };
 const PAINTS = { Fire: ['fff6cf', 'ff9126', '6d1d0b'], Blue: ['ffffff', '6fb4ff', '1c3fd0'], Green: ['f4ffd8', '7fe04a', '14571f'], Violet: ['ffeaff', 'd16bff', '4a1791'], White: ['ffffff', 'dfe8f2', '7d8a9c'] };
 const WAYS = { '': 'Away from the flight', 0: 'Up', 45: 'Up and right', 90: 'Right', 135: 'Down and right', 180: 'Down', 225: 'Down and left', 270: 'Left', 315: 'Up and left' };
-const START = { explosion: { size: 1.2, hide: true }, trail: { size: 0.8 }, glow: { size: 1.5, strength: 0.7 } };
+const START = { explosion: { size: 1.2, hide: true }, trail: { size: 0.8 }, flame: {}, glow: { size: 1.5, strength: 0.7 } };
+
+// A painted or original flame is brightest where it comes out. That tells which way it goes, and where it starts.
+export function aim(f) {
+  const [W, H] = f.size, all = { angle: 180, x: 0, y: 0 }; if (!f.px) return all; const d = P.original(f).getContext('2d').getImageData(0, 0, W, H).data; let n = 0, x = 0, y = 0, m = 0, hx = 0, hy = 0;
+  for (let i = 0; i < W * H; i++) { if (!d[i * 4 + 3]) continue; const px = i % W + 0.5, py = Math.floor(i / W) + 0.5, v = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) ** 3; n++; x += px; y += py; m += v; hx += px * v; hy += py * v; }
+  if (!n || !m) return all; const dx = x / n - hx / m, dy = y / n - hy / m, l = Math.hypot(dx, dy); if (l < Math.max(W, H) * 0.04) return all;
+  const half = v => Math.round(v * 2) / 2, r = Math.sqrt(n / Math.PI) * 0.8; return { angle: (Math.round(Math.atan2(dx, -dy) * 36 / Math.PI) * 5 + 360) % 360, x: half(-dx / l * r), y: half(-dy / l * r) };
+}
 
 export const Effecting = {
   effectsOn(o) { return (this.p.effects || []).filter(f => o.frames.some(q => f.keys.includes(q.key))); },
@@ -16,7 +24,8 @@ export const Effecting = {
   // the frames that don't have this kind of effect yet
   without(o, effect) { return o.frames.filter(q => !this.effectsOn(o).some(f => f.effect === effect && f.keys.includes(q.key))); },
   addEffect(o, effect) {
-    const f = { effect, ...START[effect], keys: this.without(o, effect).map(q => q.key) }; if (effect === 'trail' && o.frames.every(q => Math.max(...q.size) <= 16)) f.rough = 0; /* small things look best with a smooth one */ (this.p.effects ??= []).push(f); this.hd?.(); this.changed(true);
+    const f = { effect, ...START[effect], keys: this.without(o, effect).map(q => q.key) }; if (effect === 'trail' && o.frames.every(q => Math.max(...q.size) <= 16)) f.rough = 0; /* small things look best with a smooth one */ if (effect === 'flame') { const most = Math.max(...o.frames.flatMap(q => q.size)), q = [...o.frames].sort((a, b) => (b.px?.filter(v => v).length || 0) - (a.px?.filter(v => v).length || 0))[0]; Object.assign(f, { long: most * 2, wide: Math.max(2, Math.round(most * 0.8)), rough: KINDS.flame.rough, bend: KINDS.flame.bend, hide: true }, aim(q)); }
+    (this.p.effects ??= []).push(f); this.hd?.(); this.changed(true);
     if (this.moment(f, o)) guard(() => this.loop(f, o))();
   },
   dropEffect(f) { if (this.looped === f) this.e.unloop(); this.p.effects = this.p.effects.filter(x => x !== f); this.adding = null; this.changed(true); },
@@ -55,15 +64,22 @@ export const Effecting = {
       h('div', { class: 'row' }, Object.keys(NAMES).map(k => [k, this.without(o, k).length]).filter(([, n]) => n).map(([k, n]) => h('button', { onclick: () => this.addEffect(o, k) }, n === o.frames.length ? `Add ${k === 'explosion' ? 'an' : 'a'} ${k}` : `Add another ${k} for the other ${n === 1 ? 'frame' : n + ' frames'}`))),
       !list.length ? null : can ? null : h('p', { class: 'fine' }, 'There is no recording with this object yet, so its moment can\'t be repeated here. Play until it comes by, or explore the game.')];
   },
+  // The direction of a flame, on the picture itself: drag the arrow, or use the slider.
+  dial(o, f, slide) {
+    const q = o.frames.find(q => f.keys.includes(q.key)) || o.frames[0], arrow = h('i', { style: `transform:rotate(${f.angle ?? 180}deg)` }), row = slide('Direction', 'angle', 0, 355, 5, 180, v => v + '°'), bar = row.querySelector('input');
+    const turn = v => { bar.value = v; bar.dispatchEvent(new Event('input')); }, at = e => { const b = dial.getBoundingClientRect(), v = Math.atan2(e.clientX - b.x - b.width / 2, b.y + b.height / 2 - e.clientY) * 180 / Math.PI; turn((Math.round(v / 5) * 5 + 360) % 360); };
+    const dial = h('div', { class: 'dial', title: 'Drag to turn', onpointerdown: e => { e.preventDefault(); dial.setPointerCapture(e.pointerId); at(e); }, onpointermove: e => { if (dial.hasPointerCapture(e.pointerId)) at(e); }, onpointerup: () => this.changed() }, this.thumb(q), arrow); bar.addEventListener('input', () => { arrow.style.transform = `rotate(${bar.value}deg)`; });
+    return [h('div', { class: 'aim' }, dial, h('p', { class: 'fine' }, 'Point the arrow the way the flame goes on this picture. When the game mirrors the picture, the flame is mirrored too, so once is enough. Bend is how much it leans when the object moves.')), row];
+  },
   effectBlock(o, f) {
     const p = this.p, d = KINDS[f.effect], on = o.frames.filter(q => f.keys.includes(q.key)).length, hz = this.e.hz || 60, sec = v => (v / hz).toFixed(1) + ' s', colors = f.colors || d.colors, others = p.objects.filter(x => x !== o && x.frames.some(q => f.keys.includes(q.key))), looping = this.e.reel && this.looped === f;
     const slide = (name, k, min, max, step, was, show) => { const out = h('output', {}, show(f[k] ?? was)); return h('label', { class: 'slide' }, h('span', {}, name), h('input', { type: 'range', min, max, step, value: f[k] ?? was, oninput: e => { f[k] = +e.target.value; out.textContent = show(f[k]); this.tune(); }, onchange: () => this.changed() }), out); };
     const far = Math.min(128, Math.max(8, ...o.frames.map(q => Math.max(...q.size)))), px = v => v ? `${v > 0 ? '+' : ''}${v} px` : 'middle';
-    const pct = v => Math.round(v * 100) + '%', box = (name, on, set) => h('label', {}, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); this.tune(); this.changed(); } }), name);
+    const dots = v => v + ' px', pct = v => Math.round(v * 100) + '%', box = (name, on, set) => h('label', {}, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); this.tune(); this.changed(); } }), name);
     const paint = c => { f.colors = c; this.tune(); };
     return h('div', { class: 'frame effect' }, h('div', { class: 'top' }, h('h4', {}, NAMES[f.effect]), looping ? h('button', { onclick: () => this.e.unloop() }, 'Stop repeating') : this.moment(f, o) ? h('button', { onclick: guard(() => this.loop(f, o)) }, 'Repeat this moment') : null),
-      slide('Size', 'size', 0.2, 3, 0.05, 1, pct),
-      f.effect === 'glow' ? [slide('Brightness', 'strength', 0.1, 1.6, 0.05, 0.7, pct), slide('Pulse', 'time', 4, 120, 2, d.time, sec)] : slide(f.effect === 'trail' ? 'Length' : 'Lasts', 'time', f.effect === 'trail' ? 6 : 12, f.effect === 'trail' ? 80 : 150, 1, d.time, sec),
+      f.effect === 'flame' ? [this.dial(o, f, slide), slide('Length', 'long', 2, Math.max(64, far * 4), 1, far * 2, dots), slide('Width', 'wide', 1, Math.max(32, far * 2), 0.5, far, dots), slide('Flicker', 'rough', 0, 1, 0.05, d.rough, pct), slide('Bend', 'bend', 0, 1, 0.05, d.bend, pct)] : slide('Size', 'size', 0.2, 3, 0.05, 1, pct),
+      f.effect === 'glow' ? [slide('Brightness', 'strength', 0.1, 1.6, 0.05, 0.7, pct), slide('Pulse', 'time', 4, 120, 2, d.time, sec)] : f.effect === 'flame' ? null : slide(f.effect === 'trail' ? 'Length' : 'Lasts', 'time', f.effect === 'trail' ? 6 : 12, f.effect === 'trail' ? 80 : 150, 1, d.time, sec),
       f.effect === 'trail' ? slide('Roughness', 'rough', 0, 1, 0.05, 1, pct) : null,
       h('div', { class: 'paints' }, Object.entries(PAINTS).map(([n, c]) => h('button', { title: n, 'aria-label': `${n} colours`, 'aria-pressed': String(c.join() === colors.join()), style: `background:linear-gradient(90deg,${c.map((x, i) => `#${x} ${i * 33.4}% ${(i + 1) * 33.4}%`).join()})`, onclick: () => { paint(c); this.changed(); } })),
         ['Hot', 'Middle', 'Cool'].map((n, i) => h('input', { type: 'color', title: `${n} colour`, 'aria-label': `${n} colour`, value: '#' + colors[i], oninput: e => { const c = [...(f.colors || d.colors)]; c[i] = e.target.value.slice(1).toLowerCase(); paint(c); }, onchange: () => this.changed() }))),
@@ -83,7 +99,7 @@ export const Effecting = {
   },
   effectsPanel() {
     const p = this.p, list = (p.effects || []).map(f => ({ f, on: p.objects.filter(o => o.frames.some(q => f.keys.includes(q.key))) })).filter(x => x.on.length);
-    return [h('h2', {}, 'Effects'), h('p', {}, 'Explosions, trails and glows, made of particles. They work without any painted art, so they are a quick way to give a game new life.'),
+    return [h('h2', {}, 'Effects'), h('p', {}, 'Explosions, trails, flames and glows, made of particles. They work without any painted art, so they are a quick way to give a game new life.'),
       h('p', {}, 'Open an object, such as a missile or a blast, and add an effect there. Or pause the game and click it.'), h('button', { class: list.length ? '' : 'main', onclick: () => { this.sel = null; this.step = 'objects'; this.draw(); } }, 'Choose an object'),
       list.length ? h('ul', { class: 'shelf' }, list.map(({ f, on }) => { const o = on[0], q = o.frames.find(q => f.keys.includes(q.key)); return h('li', {}, h('button', { onclick: () => { this.sel = { o, f: q }; this.step = 'objects'; this.draw(); this.outline(); } }, this.thumb(q), h('span', {}, `${o.name}${on.length > 1 ? ` and ${on.length - 1} more` : ''}: ${f.effect}`))); })) : null];
   },

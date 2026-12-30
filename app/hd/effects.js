@@ -1,13 +1,14 @@
-// Particles that go with the sprites of a game: explosions, trails and glows.
+// Particles that go with the sprites of a game: explosions, trails, flames and glows.
 // Everything follows from the frame counter of the game, so effects pause, slow down and speed up along with it.
 
 const RISE = x => 1 - (1 - x) * (1 - x) * (1 - x), clamp = x => Math.max(0, Math.min(1, x));
 const rnd = (seed, i) => { let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(i + 1, 0xc2b2ae35); h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
 // shapes that the shader in compositor.js can draw
-export const GLOW = 0, FIRE = 1, SMOKE = 2, SPARK = 3, RING = 4, FLASH = 5;
+export const GLOW = 0, FIRE = 1, SMOKE = 2, SPARK = 3, RING = 4, FLASH = 5, JET = 6;
 export const KINDS = {
   explosion: { on: 'appear', time: 44, colors: ['fff6cf', 'ff9126', '6d1d0b'] },
   trail: { on: 'always', time: 22, colors: ['ffe9a8', 'ff7a1c', '5a2a1c'] },
+  flame: { on: 'always', time: 0, angle: 180, rough: 0.5, bend: 0.15, colors: ['fff6cf', 'ff9126', '8a2a12'] },
   glow: { on: 'always', time: 8, colors: ['ffffff', '8fc8ff', '1f4bd8'] },
 };
 // how far an effect was moved, in pixels of the game. It turns along with the sprite.
@@ -29,20 +30,34 @@ export class Effects {
     for (let i = this.live.length - 1; i >= 0 && out.length < this.budget; i--) this.explosion(this.live[i], now, out);
     for (let i = this.loose.length - 1; i >= 0 && out.length < this.budget; i--) this.particle(this.loose[i], now, out);
     for (const t of this.tracks) if (now === t.seen) for (const f of t.fx) if (f.effect === 'glow' && out.length < this.budget) this.glow(t, f, now, out);
+    for (const t of this.tracks) for (const f of t.fx) if (f.effect === 'flame' && out.length < this.budget) this.flame(t, f, now, out);
     return out;
   }
   follow(now, objects) {
     const old = this.tracks, next = [];
     for (const o of objects) {
-      const { fx } = o.F; if (!fx) continue; const uid = o.F.rank + '/' + fx.map(f => f.group).join(); const [W, H] = o.F.frame.size, [mx, my] = o.F.mid || [W / 2, H / 2], x = o.x + (o.dx || 0) + (o.fl & 1 ? W - mx : mx), y = o.y + (o.dy || 0) + (o.fl & 2 ? H - my : my); let t = null, d = 40;
+      const { fx } = o.F; if (!fx) continue; const jet = fx.some(f => f.effect === 'flame'), uid = o.F.rank + '/' + fx.map(f => f.group).join() + (jet ? '/' + o.fl : ''); /* a flame that is flipped is another one: it goes out here, and starts there */ const [W, H] = o.F.frame.size, [mx, my] = o.F.mid || [W / 2, H / 2], x = o.x + (o.dx || 0) + (o.fl & 1 ? W - mx : mx), y = o.y + (o.dy || 0) + (o.fl & 2 ? H - my : my); let t = null, d = 40;
       for (const q of old) if (!q.taken && q.uid === uid) { const n = now - q.seen, e = Math.hypot(q.x + q.vx * n - x, q.y + q.vy * n - y); if (e < d) { d = e; t = q; } }
       if (!t) { t = { uid, fx, x, y, vx: 0, vy: 0, born: now, seen: now, seed: this.count = (this.count || 0) + 1, fresh: true }; }
       else { const n = Math.max(1, now - t.seen); t.px = t.x; t.py = t.y; t.vx += ((x - t.x) / n - t.vx) * 0.5; t.vy += ((y - t.y) / n - t.vy) * 0.5; t.fresh = false; }
       Object.assign(t, { F: o.F, x, y, w: W, h: H, fl: o.fl, order: o.order, prio: o.prio, was: t.seen, seen: now, taken: true }); next.push(t);
+      if (jet) this.ride(t, objects, now, true);
       for (const f of fx) { if (t.fresh && f.on === 'appear') this.start(f, t, now); if (f.effect === 'trail') this.shed(f, t, now); }
     }
-    for (const t of old) { if (t.taken) continue; if (now - t.seen <= GRACE) next.push(t); else for (const f of t.fx) if (f.on === 'gone' && t.x > 0 && t.y > 0 && t.x < this.w && t.y < this.h) this.start(f, t, now); } // not when it only left the screen
+    for (const t of old) { if (t.taken) continue; if (now - t.seen <= GRACE) { next.push(t); if (t.jet) this.ride(t, objects, now, false); } else for (const f of t.fx) if (f.on === 'gone' && t.x > 0 && t.y > 0 && t.x < this.w && t.y < this.h) this.start(f, t, now); } // not when it only left the screen
     for (const t of next) t.taken = false; this.tracks = next;
+  }
+  // A flame belongs to something larger, such as a ship, and stays at the same place on it. Games make flames hop about to
+  // let them flicker, and that is evened out here. here: the flame itself is in this frame.
+  ride(t, objects, now, here) {
+    const j = t.jet ??= { x: t.x, y: t.y, vx: 0, vy: 0, at: now, on: null }, mid = o => { const [W, H] = o.F.frame.size, [mx, my] = o.F.mid || [W / 2, H / 2]; return [o.x + (o.dx || 0) + (o.fl & 1 ? W - mx : mx), o.y + (o.dy || 0) + (o.fl & 2 ? H - my : my)]; }; let best = null, d = Infinity;
+    for (const o of objects) {
+      const [W, H] = o.F.frame.size; if (W * H < t.w * t.h * 4 || o.F.fx?.some(f => f.effect === 'flame')) continue; const [x, y] = mid(o), same = j.on && j.on.id === o.F.obj?.id, e = same ? Math.hypot(x - j.on.x, y - j.on.y) : Math.hypot(x - t.x, y - t.y) + 40;
+      if (Math.abs(x - (same ? j.on.x : t.x)) < W / 2 + t.w && Math.abs(y - (same ? j.on.y : t.y)) < H / 2 + t.h && e < d) { d = e; best = { id: o.F.obj?.id, x, y }; }
+    }
+    let { x, y } = t; const n = Math.max(1, now - j.at);
+    if (best) { const same = j.on?.id === best.id, k = same ? 1 - 0.9 ** n : 1; if (here || same) { const ox = same ? j.on.ox : 0, oy = same ? j.on.oy : 0; best.ox = here ? ox + (x - best.x - ox) * k : ox; best.oy = here ? oy + (y - best.y - oy) * k : oy; x = best.x + best.ox; y = best.y + best.oy; j.on = best; } } else if (here) j.on = null; else { x = j.x; y = j.y; }
+    if (now > j.at) { const k = 1 - 0.85 ** n; j.vx += ((x - j.x) / n - j.vx) * k; j.vy += ((y - j.y) / n - j.vy) * k; } Object.assign(j, { x, y, at: now });
   }
   // New settings for effects that are on the screen. all: every effect of the first pack, in the same order as before.
   retune(all) {
@@ -76,6 +91,13 @@ export class Effects {
       if (i % 2 === 0 && f.smoke !== false) this.loose.push({ rank: t.F.rank, group: f.group, shape: SMOKE, at: now - back * n, time: f.time * (0.8 + 0.5 * rnd(id, 5)), x: x + dx * m * 0.6, y: y + dy * m * 0.6, vx: dx * s * 0.7 + (rnd(id, 6) - 0.5) * 0.3, vy: dy * s * 0.7, a: m * 0.6, b: m * 1.9, k: 0.36, c: f.rgb, seed: id & 0xffff, order: t.order, prio: t.prio });
     }
     if (this.loose.length > 500) this.loose.splice(0, this.loose.length - 500);
+  }
+  // A flame stays where it is on its object and keeps its direction, unlike a trail, which is left behind. The direction is
+  // the one on the picture of the sprite, so it is flipped when the game flips that. bend: how much it still leans back.
+  flame(t, f, now, out) {
+    const j = t.jet; if (!j) return; const missed = now - t.seen, up = Math.min(1, (now - t.born + 2) / 7) * (missed < 2 ? 1 : 1 - missed / (GRACE + 1)), [mx, my] = moved(f, t), g = f.angle * Math.PI / 180, dx = Math.sin(g) * (t.fl & 1 ? -1 : 1), dy = -Math.cos(g) * (t.fl & 2 ? -1 : 1);
+    const L = (f.long ?? f.most * 2) * up, W = (f.wide ?? f.most * 0.9) * (0.5 + 0.5 * up), k = f.bend * 14, bx = -j.vx * k, by = -j.vy * k, cap = v => Math.max(-0.9 * L, Math.min(0.9 * L, v)), side = cap(by * dx - bx * dy), long = Math.max(L * 0.5, L + cap(bx * dx + by * dy) * 0.5), S = Math.ceil((Math.max(long, L) + W + Math.abs(side)) / 4 + 1) * 4, part = v => Math.max(0, Math.min(255, Math.round(v * 255)));
+    out.push({ shape: JET, x: j.x + mx, y: j.y + my, w: S * 2, h: S * 2, age: (now % 7200) / 60, k: 1, turn: Math.atan2(dx, -dy), parts: [part(long / S), part(W / S), part(side / S * 0.5 + 0.5), part(f.rough)], c: f.rgb, seed: (t.seed * 7919) & 0x3ff, order: t.order, prio: t.prio, back: 1 });
   }
   particle(q, now, out) { const a = now - q.at, u = a / q.time, d = (1 - 0.93 ** a) / 0.07, s = q.a + (q.b - q.a) * (RISE(u) + (u - RISE(u)) * (q.even || 0)); out.push({ shape: q.shape, x: q.x + q.vx * d, y: q.y + q.vy * d, w: s, h: s, age: 0.12 + 0.88 * u, k: q.k, turn: q.seed, even: q.even, c: q.c, seed: q.seed, order: q.order, prio: q.prio, back: 1 }); }
   glow(t, f, now, out) { const p = 0.86 + 0.14 * Math.sin((now + t.seed * 13) * 6.283 / f.time), k = (f.strength ?? 0.7) * p, s = f.size * 1.5, [mx, my] = moved(f, t); out.push({ shape: GLOW, x: t.x + mx, y: t.y + my, w: t.w * s + 10, h: t.h * s + 10, age: 0, k, turn: 0, c: f.rgb, seed: 0, order: t.order, prio: t.prio, back: 1 }); }
