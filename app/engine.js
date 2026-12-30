@@ -2,7 +2,7 @@
 import { Capture } from './capture.js';
 import { Compositor } from './hd/compositor.js';
 import { Matcher } from './hd/matcher.js';
-import { whenTrue, channelMask } from './hd/pack.js';
+import { whenTrue, channelMask, readAddon } from './hd/pack.js';
 import { Input } from './input.js';
 import { Area } from './area.js';
 
@@ -32,7 +32,7 @@ export class Engine extends EventTarget {
   call(job, data = {}, transfer = [], progress) { const id = ++this.seq; return new Promise((yes, no) => { this.calls.set(id, { yes, no, progress }); this.worker.postMessage({ id, job, ...data }, transfer); }); }
 
   async start(rom, region = 0) {
-    await this.calm(); await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
+    await this.calm(); await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.addon = null; if (this.added) await this.addOn(this.stack); this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
   }
   play() { if (this.running || !this.loaded || this.going) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
   async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); if (this.way) { this.way = null; if (this.cap) this.show(this.cap, this.ram, true); } /* a paused picture has everything in its place */ this.emit('state'); }
@@ -56,7 +56,7 @@ export class Engine extends EventTarget {
   async advance(n = 1, play = null) {
     let next = null; if (!play && this.reel) { play = await this.reeling(n); const { rec, at } = this.reel || {}; if (rec) next = Array.from({ length: 6 }, (_, i) => [rec.pads[(at + i) * 2] || 0, rec.pads[(at + i) * 2 + 1] || 0]); } const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
-    const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next, speed: this.speed }, back ? [back] : []);
+    const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next, speed: this.speed, extra: !!this.added && (!!this.studio || this.mode !== 'classic') }, back ? [back] : []);
     if (slow && smooth) { this.smooth = false; this.emit('jumpy'); } this.way = smooth && this.running ? way : null;
     if (this.running && !this.reel) this.out.port.postMessage(audio, [audio.buffer]);
     this.show(cap, ram);
@@ -88,11 +88,19 @@ export class Engine extends EventTarget {
   async setPacks(stack, progress) {
     const was = this.running; await this.stop();
     try {
-      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.cpu = (stack[0]?.exact && stack[0].pack.json.cpu) || 1; this.area.set(stack.find(s => s.exact && s.pack.json.area)?.pack.json.area); if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.fit();
+      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.cpu = (stack[0]?.exact && stack[0].pack.json.cpu) || 1; await this.addOn(stack); this.area.set(stack.find(s => s.exact && s.pack.json.area)?.pack.json.area); if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.fit();
       this.music.forEach(m => { m.el.pause(); URL.revokeObjectURL(m.el.src); }); this.music = [];
       for (const { pack, exact } of stack) if (exact) for (const m of pack.json.music || []) { const el = new Audio(URL.createObjectURL(await pack.file(m.file))); el.loop = m.loop !== false; el.volume = Math.min(1, (m.volume ?? 1) * this.volume); this.music.push({ m, el, on: false }); }
     } finally { if (was) this.play(); else await this.refresh(); }
   }
+  // The add-on of the first remaster that has one, only for the exact ROM. When that remaster is taken off, the add-on
+  // stays in the cartridge until the game is opened again, because the game may be in the middle of it. It only gets no
+  // new chances: from then on it is as in Classic.
+  async addOn(stack) {
+    const s = stack.find(s => s.exact && s.pack.json.addon), addon = s ? new Uint8Array(await (await s.pack.file(s.pack.json.addon.file)).arrayBuffer()) : null; if (addon) readAddon(addon);
+    this.added = !!addon; if (addon && this.loaded) await this.putIn(addon);
+  }
+  async putIn(addon) { await this.pending; if (await this.call('addon', { addon })) this.matcher.reset(); this.addon = addon; }
   // how many pixels of the screen one of the game takes
   fit() { const l = this.stack.map(s => s.pack.json.scale); this.scale = this.slow ? 2 : Math.max(this.soft ? 3 : 2, Math.min(4, ...l, l.length || this.soft ? 4 : 2)); }
   rules() {
@@ -103,9 +111,11 @@ export class Engine extends EventTarget {
     }
     if (mask !== this.mask) { this.mask = mask; this.call('mute', { mask }); }
   }
+  // bytes of memory, as [address, value]. on: kept that way while somebody plays. off: written once
+  setCheats(on, off = []) { return this.call('cheats', { on, off }); }
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.music.forEach(t => { t.el.volume = Math.min(1, (t.m.volume ?? 1) * v); }); }
-  async saveState() { return this.call('save'); }
-  async loadState(state) { await this.calm(); await this.pending; await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
+  async saveState() { return { state: await this.call('save'), addon: this.addon }; }
+  async loadState({ state, addon }) { await this.calm(); await this.pending; if (addon) await this.putIn(addon); await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
   async reset() { await this.calm(); await this.pending; await this.call('reset'); this.matcher.reset(); }
   // A trip to another moment has the game to itself. Of several, the last one counts. True when it got there.
   async trip(f) {

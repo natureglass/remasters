@@ -3,9 +3,11 @@
 // share of the cartridge that the game has opened so far has to do.
 const SIZE = 32, RUN = 16;
 
+import { splitRom } from '../hd/pack.js';
 export class RomMap {
   // index: false for one that only adds up what others found
-  constructor(rom, { index = true } = {}) {
+  constructor(all, { index = true } = {}) {
+    const { rom } = splitRom(all); // without an add-on
     this.rom = rom; this.n = rom.length & ~1; this.seen = new Uint8Array(this.n >> 1); this.log = new Uint8Array(this.n >> 1); this.asked = new Set(); this.plain = 0; this.packed = 0;
     let end = this.n; while (end > 512 && rom[end - 1] === rom[this.n - 1]) end--; this.end = Math.min(this.n, end + 64); // the empty rest of the chip
     this.areas = this.pictures(); if (index) this.index();

@@ -2,14 +2,14 @@
 import { CONFIG } from './config.js';
 
 export async function loadIndex(urls = CONFIG.packIndexes) {
-  const games = new Map(), got = [], starters = [];
+  const games = new Map(), got = [], starters = [], cheats = [];
   for (const url of urls) {
     try {
-      const r = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout?.(8000) }); if (!r.ok) continue; const j = await r.json(); if (j.format !== 1) continue; got.push(url); for (const s of j.starters || []) if (!starters.some(x => x.id === s.id)) starters.push({ ...s, url: new URL(s.path, url).href });
+      const r = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout?.(8000) }); if (!r.ok) continue; const j = await r.json(); if (j.format !== 1) continue; got.push(url); cheats.push(...j.cheats || []); for (const s of j.starters || []) if (!starters.some(x => x.id === s.id)) starters.push({ ...s, url: new URL(s.path, url).href });
       for (const g of j.games) { const e = games.get(g.id) || { ...g, packs: [] }; games.set(g.id, e); for (const p of g.packs) if (!e.packs.some(q => q.id === p.id)) e.packs.push({ ...p, base: new URL(p.path, url).href }); }
     } catch { /* unreachable: the next list, or classic mode, takes over */ }
   }
-  return { games: [...games.values()], starters, reached: got };
+  return { games: [...games.values()], starters, cheats, reached: got };
 }
 
 // Every game there is something for: finished remasters first, then games that are ready to paint.

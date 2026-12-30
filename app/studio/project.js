@@ -1,6 +1,6 @@
 // A remaster in progress: merging scans, exporting sheets to paint, importing art, building the pack.
 import { paint } from './scan.js';
-import { FORMAT, zipPack, checkPack } from '../hd/pack.js';
+import { FORMAT, zipPack, checkPack, stagesFrom, openCodes } from '../hd/pack.js';
 import { partOf } from '../hd/effects.js';
 import { zipSync, unzipSync, strToU8, strFromU8 } from '../../vendor/fflate.js';
 
@@ -186,6 +186,8 @@ export const keyedEffects = (p, list) => list.map(({ object, ...f }) => ({ ...f,
 // The parts of the screen that the game uses: what the author set, or else what was found. Null: all of it.
 export const displayArea = p => p.area === false ? null : (p.area?.length ? p.area : p.area ? null : p.bars?.length ? p.bars : null);
 export const packId = p => slug([p.rom.title, p.meta.name, p.meta.author].filter(Boolean).join(' '));
+// Two cheats with other names but the same codes are the same one.
+export const cheatKey = c => openCodes(c.codes).join();
 export async function buildPack(p, { sheets = false } = {}) {
   const S = p.scale, files = {}, m = p.meta, fx = effectList(p), alive = new Set(fx.flatMap(f => f.object.map(t => t.split(' ')[0])));
   const json = { format: FORMAT, id: packId(p), name: m.name || 'Untitled remaster', version: m.version || '1.0.0', game: p.rom.title || 'Unknown game', author: m.author || 'Unknown', licence: m.licence || 'Not stated', style: m.style, credits: m.credits, scale: S, coverage: finished(p), roms: [{ label: p.rom.label || 'Original', sha256: p.rom.sha256 }], objects: [], scenes: [], music: [] };
@@ -201,6 +203,8 @@ export async function buildPack(p, { sheets = false } = {}) {
   const t = p.tiles.filter(t => t.blob);
   if (t.length) { const L = tileLayout(t.length, S), refs = [], list = []; t.forEach((x, i) => { const c = [...Array(16)].map((_, k) => { if (!k || !x.px.includes(k)) return null; const o = (x.pal * 16 + k) * 3; return [0, 1, 2].map(j => x.palette[o + j].toString(16).padStart(2, '0')).join(''); }), key = c.join(); let r = refs.findIndex(q => q.join() === key); if (r < 0) r = refs.push(c) - 1; list.push([x.h, ...L.at(i), r]); }); const [b, x] = await (sheets ? packed : async c => [await toBlob(c), 'png'])(await tileSheet(t, S)); files['img/tiles.' + x] = b; json.tiles = { image: 'img/tiles.' + x, colors: refs, list }; }
   if (fx.length) json.effects = fx; const area = displayArea(p); if (area) json.area = area; if (p.cpu) json.cpu = p.cpu;
+  const stages = p.stages || stagesFrom(p.segs, p.known?.levels); if (stages) json.stages = stages; if (p.cheats?.length) json.cheats = p.cheats;
+  if (p.addon) { const n = `addon/${slug(p.addon.name)}.addon`; json.addon = { name: p.addon.name, file: n }; files[n] = new Blob([p.addon.bytes]); }
   p.music.forEach((x, i) => { if (!x.blob || !x.when) return; const n = `music/${i + 1}-${slug(x.name)}.${x.ext}`; files[n] = x.blob; json.music.push({ name: x.name, file: n, when: x.when, mute: x.mute, volume: x.volume, loop: x.loop !== false }); });
   return { json, files, file: async n => files[n] };
 }
@@ -254,7 +258,7 @@ export function openProject(bytes) {
 // Continues from someone's finished pack (or your own, when the project file is lost).
 // What a project holds, in words.
 export function contents(p) {
-  const n = (k, one, more = one + 's') => k ? [`${k} ${k === 1 ? one : more}`] : [], l = [...n(p.objects.reduce((a, o) => a + doneFrames(o), 0), 'painted picture'), ...n(p.scenes.filter(s => s.image).length, 'background'), ...n(p.tiles.filter(t => t.blob).length, 'loose tile'), ...n(effectList(p).length, 'effect'), ...n(p.music.length, 'piece of music', 'pieces of music')];
+  const n = (k, one, more = one + 's') => k ? [`${k} ${k === 1 ? one : more}`] : [], l = [...n(p.objects.reduce((a, o) => a + doneFrames(o), 0), 'painted picture'), ...n(p.scenes.filter(s => s.image).length, 'background'), ...n(p.tiles.filter(t => t.blob).length, 'loose tile'), ...n(effectList(p).length, 'effect'), ...n(p.music.length, 'piece of music', 'pieces of music'), ...(p.addon ? [`the add-on ${p.addon.name}`] : [])];
   return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l.at(-1) : l[0] || 'nothing yet';
 }
 // Gives some frames of an object an object of their own. Effects on both get a copy, so that each can be changed apart.
@@ -283,7 +287,7 @@ export async function addRemaster(p, pack) {
   p.effects = [...(q.effects || []).map(f => ({ ...f, keys: f.keys.filter(k => !own.has(k)) })).filter(f => f.keys.length), ...(p.effects || [])]; for (const m of q.music) if (!p.music.some(x => x.name === m.name)) p.music.push(m);
   if (p.removed) { const back = new Set(q.objects.flatMap(o => o.frames.map(f => f.key))); p.removed = p.removed.filter(k => !back.has(k)); }
   const m = p.meta; p.meta = { ...q.meta, name: m.name || q.meta.name, author: m.author || q.meta.author, credits: m.credits || q.meta.credits, version: next(q.meta.version, m.version) }; if (m.part !== undefined || p.known) { p.meta.part = m.part; delete p.meta.asBefore; }
-  if (p.area === undefined && q.area) p.area = q.area; if (!p.cpu && q.cpu) p.cpu = q.cpu; p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
+  if (p.area === undefined && q.area) p.area = q.area; if (!p.cpu && q.cpu) p.cpu = q.cpu; p.addon ??= q.addon; p.stages ??= q.stages; if (q.cheats) p.cheats = [...p.cheats || [], ...q.cheats.filter(c => !p.cheats?.some(d => cheatKey(d) === cheatKey(c)))]; p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
 }
 // A changed remaster gets a new version, so 1.0.0 becomes 1.0.1. Whatever is higher already stays.
 const next = (v, mine) => { const a = /^(\d+)\.(\d+)\.(\d+)$/.exec(v || ''), b = /^(\d+)\.(\d+)\.(\d+)$/.exec(mine || ''); if (!a) return v || mine; const up = [a[1], a[2], +a[3] + 1].map(Number); return b && (b[1] - up[0] || b[2] - up[1] || b[3] - up[2]) > 0 ? mine : up.join('.'); };
@@ -294,6 +298,8 @@ export async function fromPack(rom, pack) {
   for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd || []) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length || 1, hd: hd.length ? hd : [null], seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when, ...(o.id.startsWith(OWN) ? { own: true } : {}) }); }
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
   if (j.effects) p.effects = keyedEffects(p, j.effects); if (j.cpu) p.cpu = j.cpu; if (j.area) p.area = j.area.map(a => ({ of: [...a.of], show: [...a.show], ...(a.always ? { always: true } : {}) }));
+  if (j.stages) p.stages = j.stages; if (j.cheats) p.cheats = j.cheats;
+  if (j.addon) p.addon = { name: j.addon.name, bytes: new Uint8Array(await (await pack.file(j.addon.file)).arrayBuffer()) };
   for (const m of j.music || []) p.music.push({ name: m.name, when: m.when, mute: m.mute || [], volume: m.volume ?? 1, loop: m.loop, ext: m.file.split('.').pop(), blob: await pack.file(m.file) });
   if (j.tiles) for (const [h, x, y, c] of j.tiles.list) { const k = canvas(8 * S, 8 * S); k.getContext('2d').drawImage(await bmp(j.tiles.image), -x, -y); const cols = j.tiles.colors[c], palette = new Uint8Array(192), px = new Uint8Array(64); cols.forEach((v, i) => { if (v) { px[i] = i; for (let q = 0; q < 3; q++) palette[i * 3 + q] = parseInt(v.slice(q * 2, q * 2 + 2), 16); } }); p.tiles.push({ h, pal: 0, px, palette, blob: await toBlob(k), weight: 1 }); }
   for (const n of [...p.objects, ...p.scenes]) p.seq = Math.max(p.seq, +(/^(?:Object|Background) (\d+)$/.exec(n.name)?.[1] || 0)); return p;

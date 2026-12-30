@@ -90,6 +90,38 @@ Single 8 by 8 pieces, for text and animated spots: `list` holds fingerprint, x a
 
 `when` compares a byte or a big-endian word in the console's 64 KB of work memory. Several rules can be given as a list; all must hold. Objects and scenes accept `when` too. Channels: `fm1` to `fm6`, `psg1` to `psg3`, `noise`.
 
+## addon
+
+```json
+"addon": { "name": "Level 5", "file": "addon/level-5.addon" }
+```
+
+Something extra for the game itself, such as another level. Players need nothing but their own ROM. It is there in HD and Compare, and only on the exact ROMs in `roms`. In Classic the game stays as it was, except where you are inside something that only the add-on has.
+
+The file is `RMADDON1`, then zlib data: the length of a list (four bytes, big-endian), the list as JSON, and the data of all parts one after the other. The list can have [`stages`](#stages). It has the `size` of the cartridge with the add-on (up to 4 MB, in steps of 64 KB) and `parts`, each with `at`, `len` and, for places in the game that change, `when`: a list of `"hd"` and rules about the game's memory as under [music](#music). One of them is enough. The rules are looked at before every frame, and a part goes back to what it was when none holds. Parts with a rule may be 4 KB together at most, so an add-on can't hold the game. `writeAddon` in `app/hd/pack.js` makes the file.
+
+Recordings always run as in HD. Add-ons that leave the timing of the game alone keep old recordings valid. Only publish what you made yourself or have permission for: an add-on is part of the public remaster.
+
+## stages
+
+```json
+"stages": { "pads": [128, 8, 0, 148], "at": 300, "until": 560, "to": 600, "ram": "096E", "size": 2, "list": [{ "name": "Level 1", "value": 1 }] }
+```
+
+What the **Start at** button offers. `pads` holds the button presses from power-on that start a new game, as pairs: the buttons and for how many frames (up 1, down 2, left 4, right 8, B 16, C 32, A 64, Start 128). While the game loads, from frame `at` up to `until`, the stage number at `ram` gets the `value` of the chosen stage. At frame `to` the player takes over. `size` is 1 or 2 bytes. `set` can hold more memory changes, each as first frame, frame after the last, address and value.
+
+The Studio writes this by itself when it found the stages. In the packs repo it can also be a file `stages.json` next to a `starter.json`, for every remaster of that game. An add-on can bring its own, for what is new in it.
+
+## cheats
+
+```json
+"cheats": [{ "name": "Unlimited lives", "codes": ["FF7E54:FF"], "off": ["FF7E54:00"] }, { "name": "Unlimited money", "codes": ["FF0808:0001", "FF080A:869F"] }]
+```
+
+What the **Cheats** button offers. `codes` are written as in lists for the Action Replay: an address in the work memory of the console, which starts with FF, and what to keep there. Four digits set two bytes, two digits set one. `off` is optional and is written once when the cheat is switched off, for a switch in memory that would otherwise stay on. Codes that change the cartridge, such as those of the Game Genie, don't work.
+
+Under Finish in the Studio you choose which ones go along. The packs repo also has a list for each game, as `cheats/<game>.json`, for everyone who plays it, with or without a remaster: `{ "game": "...", "roms": [{ "label": "...", "sha256": "..." }], "cheats": [...] }`. Codes only fit one version of a game, so another version needs a file of its own.
+
 ## Fingerprints
 
 See `hash_tile` in `core/capture.inc` for one tile and `blockHash` in `app/capture.js` for a sprite. They depend on the pixels only, not on where the game keeps them, so compressed and streamed graphics work.

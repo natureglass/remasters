@@ -6,7 +6,7 @@ import { Matcher } from '../hd/matcher.js';
 import { planPages, rebuild, recognise } from './pages.js';
 import { makeStarter, growStarter } from './starter.js';
 import { bars } from '../area.js';
-import { checkStarter, checkGrown, grownBy } from '../hd/pack.js';
+import { checkStarter, checkGrown, grownBy, joinRom, readAddon } from '../hd/pack.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
 import { Effecting } from './effectpanel.js';
@@ -29,15 +29,17 @@ export class Studio {
     const s = $('#screen'); s.addEventListener('dragover', e => { if (this.on && this.sel) { e.preventDefault(); s.classList.add('over'); } }); s.addEventListener('dragleave', () => s.classList.remove('over'));
     s.addEventListener('drop', guard(async e => { s.classList.remove('over'); const f = e.dataTransfer.files; if (!this.on || !this.sel || f.length !== 1 || !f[0].type.startsWith('image/') || this.known(f[0].name)) return; e.preventDefault(); await this.putPicture(this.sel.f, 0, f[0]); }));
   }
+  // The cartridge as the Studio runs it: with the add-on of the project, if it has one.
+  get rom() { const a = this.p?.addon?.bytes; if (this.joined?.cart !== this.cart || this.joined.a !== a) this.joined = { cart: this.cart, a, rom: joinRom(this.cart, a) }; return this.joined.rom; }
   async open(rom) {
-    await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? P.tidyEffects(was) : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
+    await this.flush(); this.leave(); this.cart = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? P.tidyEffects(was) : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
     this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index(); this.fetchOfficial();
   }
-  active(on) { if (!on) { this.e.unloop(); this.setArea(false); } this.e.trial = on ? 1 : undefined; this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.fetchOfficial(); this.findBars(); this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
+  active(on) { if (!on) { this.e.unloop(); this.setArea(false); } this.e.trial = on ? 1 : undefined; this.e.studio = on; this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.fetchOfficial(); this.findBars(); this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
   async go(step) { this.setArea(false); if (step !== 'pack') this.e.trial = 1; this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.fetchOfficial(); this.findBars(); this.sortNow(); }
   // what was played gets its place as soon as the game is paused, on the pages that show it
   sortNow() { if (this.on && this.p && part(this.step) && !this.e.running) this.gather()?.catch(e => { console.error(e); toast(e.message || String(e), true); }); }
-  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length || pack.json.area || pack.json.cpu ? { pack, exact: true } : null; }
+  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length || pack.json.area || pack.json.cpu || pack.json.addon ? { pack, exact: true } : null; }
 
   // The project is separate from the remaster that is on. Without its art in the project, a saved file would lack it.
   other() {
@@ -46,7 +48,7 @@ export class Studio {
   }
   async takeOver(o = this.other()) {
     if (!o) return; const p = this.p; this.busy = `Putting ${o.name} in your project.`; this.draw();
-    try { o.pack ??= await openPackUrl(o.base); await this.still(async () => { await P.addRemaster(p, o.pack); if (p.set) await rebuild(p, p.set); else if (p.pages) planPages(p, 'extra-'); }); } finally { this.busy = null; this.draw(); }
+    try { o.pack ??= await openPackUrl(o.base); await this.still(async () => { const had = p.addon; await P.addRemaster(p, o.pack); if (p.addon !== had) this.leave(); if (p.set) await rebuild(p, p.set); else if (p.pages) planPages(p, 'extra-'); }); } finally { this.busy = null; this.draw(); }
     if (this.p !== p) return; this.sel = null; if (this.step === 'explore') this.step = 'sheets'; this.changed(true); this.fetchOfficial(); toast(`${o.name} is in your project now, with ${P.contents(p)}.`);
   }
   otherCard() {
@@ -233,6 +235,12 @@ export class Studio {
   }
   /* slowdown ----------------------------------------------------------------- */
   // Everywhere else in the Studio the game runs as it does on the console.
+  // cheats: what the menu under the game holds, see main.js
+  cheatPart() {
+    const { p } = this, l = this.cheats?.() || [], has = c => p.cheats?.some(d => P.cheatKey(d) === c.key);
+    return [h('h3', {}, 'Cheats'), h('p', { class: 'fine' }, l.length ? 'Ticked ones go along in your remaster. You can add others with the Cheats button under the game.' : 'Add codes with the Cheats button under the game. Then you can put them in your remaster here.'),
+      ...l.map(c => h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', checked: has(c), onchange: e => { p.cheats = [...(p.cheats || []).filter(d => P.cheatKey(d) !== c.key), ...(e.target.checked ? [{ name: c.name, codes: c.codes, ...(c.off ? { off: c.off } : {}) }] : [])]; if (!p.cheats.length) delete p.cheats; this.changed(true); } }), ' ' + c.name)))];
+  }
   cpuPart() {
     const { p, e, pacing } = this, r = p.pace, set = v => { if (v > 1) p.cpu = v; else delete p.cpu; if (e.trial !== 1) e.trial = v; this.changed(true); }, x = v => (+v).toFixed(1) + 'x';
     const said = !r ? 'When a lot goes on, some games get slower than they should be. A faster processor can prevent that in your remaster. Classic stays as it was.' : !r.seen ? 'There was too little to see in what was played so far. Explore or play a bit more and look again.' : !r.slow ? `Looked at ${r.seen} moments, and a faster processor makes no difference to any of them. Leave this as it is.`
@@ -242,13 +250,24 @@ export class Studio {
       h('label', { class: 'field' }, h('span', {}, 'Speed of the processor: ', h('b', { id: 'cpu-now' }, p.cpu ? x(p.cpu) : 'as it was')), h('input', { type: 'range', id: 'cpu', min: 0, max: SPEEDS.length - 1, value: SPEEDS.indexOf(p.cpu || 1), oninput: q => { this.root.querySelector('#cpu-now').textContent = +q.target.value ? x(SPEEDS[q.target.value]) : 'as it was'; }, onchange: q => set(SPEEDS[q.target.value]) })),
       p.cpu ? h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', id: 'cpu-try', checked: e.trial > 1, onchange: q => { e.trial = q.target.checked ? p.cpu : 1; } }), ' Play at this speed now, to try it out in HD')) : null];
   }
+  /* add-on ------------------------------------------------------------------- */
+  async takeAddon(f) {
+    const p = this.p, bytes = new Uint8Array(await f.arrayBuffer()), name = p.addon?.name || f.name.replace(/\.addon$/i, '').replace(/[-_]+/g, ' ').trim().slice(0, 60) || 'Add-on'; readAddon(bytes);
+    this.leave(); p.addon = { name, bytes }; this.step = 'pack'; this.changed(true); toast(`${name} is in your remaster now. Save the remaster to share it.`);
+  }
+  addonPart() {
+    const a = this.p.addon;
+    return [h('h3', {}, 'Add-on'), h('p', { class: 'fine' }, a ? `Your remaster brings ${a.name}. Players need nothing but their own ROM. It is there in HD and Compare; Classic stays as it was.` : 'Do you have something extra for this game, such as another level? Put the .addon file here and it comes with your remaster.'),
+      a ? h('label', { class: 'field' }, h('span', {}, 'What players call it'), h('input', { type: 'text', id: 'addon-name', maxLength: 60, value: a.name, onchange: e => { a.name = e.target.value.trim() || a.name; this.changed(); } })) : null,
+      h('div', { class: 'row' }, h('button', { id: 'addon', onclick: guard(async () => { const [f] = await pickFile('.addon'); if (f) await this.takeAddon(f); }) }, a ? 'Choose another file' : 'Add a file'), a ? h('button', { class: 'link danger', onclick: guard(() => { this.leave(); delete this.p.addon; this.changed(true); }) }, 'Remove') : null)];
+  }
   packPanel() {
     if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));
     return [h('h2', {}, 'Finish'), h('div', { class: 'meter' }, h('i', { style: `width:${n}%` })), h('p', {}, `${n}% of what was found has new art. You can share it at any point; the rest stays original.`),
       h('label', { class: 'field' }, h('span', {}, 'How much of the game was found, in %?'), h('input', { type: 'number', min: 1, max: 100, value: m.part ?? 100, onchange: e => { delete m.asBefore; m.part = Math.max(1, Math.min(100, Math.round(+e.target.value) || 100)); this.changed(); } }), h('span', { class: 'fine' }, `A rough guess is fine. Players will see this remaster as ${P.finished(p)}% finished.`)),
       text('name', 'Name of your remaster', { placeholder: 'e.g. Candlelight edition' }), h('div', { class: 'pair' }, text('author', 'Your name'), text('version', 'Version')),
       h('div', { class: 'pair' }, h('label', { class: 'field' }, h('span', {}, 'Style'), h('select', { onchange: e => { m.style = e.target.value; this.changed(); } }, ['Faithful', 'Hand-painted', 'Modern', 'Cartoon', 'Music only', 'Other'].map(s => h('option', { selected: m.style === s }, s)))), text('licence', 'Licence of your art')),
-      text('credits', 'Credits', { area: true, placeholder: 'Who made what, and which tools you used' }), ...this.areaPart(), ...this.cpuPart(),
+      text('credits', 'Credits', { area: true, placeholder: 'Who made what, and which tools you used' }), ...this.areaPart(), ...this.cpuPart(), ...this.addonPart(), ...this.cheatPart(),
       h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(async () => { if (!m.name || !m.author) throw new Error('Give your remaster a name and add your own name first.'); const o = this.other(); if (o && confirm(`${o.name} is on, but its art is not in your project. Put it in first?\n\nOK: your file will be the complete remaster, with your changes.\nCancel: your file will only hold what you made yourself (${P.contents(p)}).`)) await this.takeOver(o);
         toast('Putting the file together...'); if (this.measuring) await this.measuring; const r = await this.still(() => P.savePack(p)); download(r.name, r.bytes); toast(`Saved, with ${P.contents(p)}. Anyone with the same game can open this file.`); }) }, 'Save remaster')),
       h('p', { class: 'fine' }, `The file will hold ${P.contents(p)}.${p.base ? ' If the remaster is on GitHub already, replace its whole folder with what is in the zip, not only pack.json.' : ''}`),

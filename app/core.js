@@ -1,4 +1,5 @@
 // Loads core.wasm and exposes the emulator as a plain object.
+import { splitRom, readAddon, whenTrue } from './hd/pack.js';
 const ERR = 8; // WASI "bad file": the core never needs a real file system
 
 export const BUTTONS = { up: 1, down: 2, left: 4, right: 8, b: 0x10, c: 0x20, a: 0x40, start: 0x80, z: 0x100, y: 0x200, x: 0x400, mode: 0x800 };
@@ -35,15 +36,23 @@ export async function createCore(wasm) {
     proc_exit: code => { throw new Error('The emulator stopped (' + code + ')'); },
   };
   const { module, instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
+  let live = [], extra = true; // the places in the cartridge that an add-on changes under a condition, and whether HD is on
   let x = instance.exports, used = false, mask = 0, on = 1, moments = null;
   x._initialize();
   const mem = () => new Uint8Array(x.memory.buffer);
+  const peek = new Proxy({}, { get: (_, a) => mem()[x.rm_ram() + (a ^ 1)] }); // work memory, one byte at a time
   const layout = {};
   ['base', 'size', 'lines', 'slots', 'obj', 'sat', 'screen', 'hash', 'vram', 'cram'].forEach((n, i) => { layout[n] = x.rm_cap(i); });
 
   return {
     layout,
-    start(rom, rate = 48000, region = 0) {
+    // rom: the cartridge, or one with an add-on (joinRom in hd/pack.js)
+    start(all, rate = 48000, region = 0) {
+      let { rom, addon } = splitRom(all); live = []; extra = true;
+      if (addon) {
+        const { size, parts } = readAddon(addon), full = new Uint8Array(Math.max(size, rom.length)).fill(0xff); full.set(rom); for (const p of parts) if (!p.when) full.set(p.data, p.at);
+        live = parts.filter(p => p.when).map(p => ({ ...p, was: full.slice(p.at, p.at + p.data.length), on: false })); rom = full;
+      }
       // every game gets a fresh emulator: the smallest leftover from the one before would let recordings drift
       if (used) { x = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi }).exports; x._initialize(); } used = true;
       moments = null; const p = x.rm_rom_buffer(rom.length);
@@ -52,7 +61,12 @@ export async function createCore(wasm) {
       if (!hz) throw new Error('The emulator could not read this ROM');
       x.rm_mute(mask); x.rm_capture(on); moments = machine(x); return hz;
     },
-    frame(p1 = 0, p2 = 0, skip = 0) { return x.rm_frame(p1, p2, skip); },
+    frame(p1 = 0, p2 = 0, skip = 0) {
+      for (const p of live) { const on = p.when.some(w => w === 'hd' ? extra : whenTrue(w, peek, true)); if (on !== p.on) { p.on = on; const m = mem(), at = x.rm_mem(2); (on ? p.data : p.was).forEach((v, i) => { m[at + ((p.at + i) ^ 1)] = v; }); } }
+      return x.rm_frame(p1, p2, skip);
+    },
+    // Whether HD is on, for an add-on. A recording always runs as in HD.
+    extra(on) { extra = on; },
     // interleaved stereo samples produced by the last frame
     audio(n) { return new Int16Array(x.memory.buffer, x.rm_audio(), n * 2).slice(); },
     // copies the capture into `into` (or a new buffer)
@@ -90,6 +104,8 @@ export async function createCore(wasm) {
     log(mode) { x.rm_log(mode); },
     forget() { mem().fill(0, x.rm_mem(10), x.rm_mem(10) + x.rm_mem(11)); },
     romLog(n) { return mem().slice(x.rm_mem(0), x.rm_mem(0) + (n >> 1)); },
+    // the cartridge as it is now, with whatever an add-on changed
+    romBytes(at, n) { const m = mem(), o = x.rm_mem(2); return Uint8Array.from({ length: n }, (_, i) => m[o + ((at + i) ^ 1)]); },
     // Work memory: 1 read before it was written, 2 written, since log(2)
     ramLog() { return mem().slice(x.rm_mem(1), x.rm_mem(1) + 0x10000); },
     // 64 KB work RAM in the console's byte order

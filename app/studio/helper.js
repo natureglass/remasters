@@ -33,7 +33,7 @@ export class Helper {
   }
   picture(c) { if (Math.max(...c.palette(112)) < 60) return; const w = 160, h = c.h >> 1, o = new Uint8ClampedArray(w * h * 4), k = c.w / w; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * 2 * 320 + Math.floor(x * k)) * 4, d = (y * w + x) * 4; o[d] = c.screen[i + 2]; o[d + 1] = c.screen[i + 1]; o[d + 2] = c.screen[i]; o[d + 3] = 255; } this.post({ picture: { w, h, px: o } }); }
   follow({ pieces }) {
-    const [e] = this.lanes; for (const { pads, set, begin, clock } of pieces) for (let i = 0; i < pads.length || (i === 0 && begin); i += 120) e.follow([...pads.slice(i, i + 120)], set.filter(s => s[0] >= i && s[0] < i + 120).map(s => [s[0] - i, s[1] - i, s[2], s[3]]), i ? null : begin, clock);
+    const [e] = this.lanes; for (const { pads, set, begin, clock } of pieces) for (let i = 0; i < pads.length || (i === 0 && begin); i += 120) e.follow([...pads.slice(i, i + 120)], set.filter(s => s[0] < i + 120 && s[1] > i).map(s => [Math.max(0, s[0] - i), Math.min(120, s[1] - i), s[2], s[3]]), i ? null : begin, clock);
     this.tellMap(); if (e.c?.w) this.picture(e.c);
   }
   // Looks through recordings for the parts of the screen that a game leaves empty. Now and then a picture is enough.

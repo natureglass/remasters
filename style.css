@@ -124,7 +124,7 @@ html:has(.guide) { scroll-behavior: smooth; scroll-padding-top: 1.25rem; }
 /* Phones and tablets: playing only, and dark, so that the game is the brightest thing on the screen */
 @media (pointer: coarse) {
   :root { --wall: #16181b; --wall2: #2b2f34; --sheet: #22252a; --ink: #e9ebed; --soft: #a7adb5; --line: #464c54; --then: #4a69ea; --bad: #ff9d92; --on-ink: #16181b; --main2: #fff; --lit: #30353b; --field: #16181b; --key: #343940; --key2: #40464e; --deck: #0b0c0e; color-scheme: dark; }
-  .computer, #tab-play, #tab-studio, #guide, .tools .vol { display: none; } .phone { display: revert; }
+  .computer, #tab-play, #tab-studio, #guide, .tools .vol, .tools details.opts { display: none; } .phone { display: revert; }
   body:not([data-view=welcome]) header { padding-block: .45rem; } header button.quiet { min-height: 44px; }
   #stage { position: static; padding: 0 0 1.2rem; } #screen { width: min(100%, calc(62dvh * var(--ar, 10 / 7))); }
   #desk { display: grid; gap: .8rem; width: 100%; max-width: 34rem; min-width: 0; padding: 0 1rem; } #full { grid-row: 1; background: var(--ink); color: var(--on-ink); min-height: 54px; font-size: 1.05rem; } #hint { display: none; }
@@ -161,3 +161,6 @@ html:has(.guide) { scroll-behavior: smooth; scroll-padding-top: 1.25rem; }
   .deck { max-width: none; margin: 0; padding: 0; display: flex; justify-content: space-between; align-items: flex-end; } .deck svg { pointer-events: auto; opacity: .56; width: auto; flex: none; } .deck .dpad { height: min(56dvh, 26vw); margin: 0; } .deck .face.three { height: min(60dvh, 26vw); } .deck .face.six { height: min(72dvh, 30vw); }
   body:not(.full) #bench { grid-template-columns: minmax(0, 1fr); }
 }
+#stages > div { min-width: 12rem; max-height: 18rem; overflow-y: auto; } #stages > div button { display: block; width: 100%; text-align: left; } #stages > div p { margin: 0; white-space: normal; } #stages small, #sheet small { font-weight: 400; }
+.tools > button, .tools summary { padding-left: .62rem; padding-right: .62rem; } #sheet .cheats { display: grid; gap: .3rem; } #sheet .cheats .tick span { flex: 1; } #sheet .cheats .tick input { order: 3; } #sheet .cheats .link { margin: 0 .9rem; background: none; }
+#cheats > div { width: 20rem; max-width: 86vw; max-height: min(29rem, 64vh); overflow-y: auto; white-space: normal; } #cheats p { margin: .2rem 0 .5rem; } #cheats .link, .cheats .link { margin-left: auto; min-height: 0; } #cheats form, .cheats form { display: grid; gap: .5rem; margin-top: .4rem; } #cheats form[hidden], .cheats form[hidden] { display: none; } #cheats .field { display: grid; gap: .15rem; } #cheats .field input { width: 100%; min-height: 38px; padding: .35rem .5rem; border: 1px solid var(--line); border-radius: 4px; }

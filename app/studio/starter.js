@@ -1,6 +1,7 @@
 // A starter holds everything the Studio found in a game, as text: which pieces make up each sprite, how the levels
 // are built, and button presses from the moment the console is switched on. It contains no graphics. The pictures
 // come from the player's own ROM, by replaying those button presses.
+import { packPads, openPads } from '../hd/pack.js';
 import { tileKey } from '../hd/bands.js';
 import { STARTER, STARTER_FORMAT as FORMAT, frameKey } from '../hd/pack.js';
 import { prune } from './tree.js';
@@ -9,8 +10,6 @@ import { sceneKey } from './project.js';
 
 const hex = v => (v >>> 0).toString(16).padStart(8, '0');
 // both players in one number, then how many frames long
-const packPads = pads => { const out = []; for (let i = 0; i < pads.length; i += 2) { const v = pads[i] + pads[i + 1] * 65536, n = out.length; if (n && out[n - 2] === v) out[n - 1]++; else out.push(v, 1); } return out; };
-const openPads = l => { let n = 0; for (let i = 1; i < l.length; i += 2) n += l[i]; const out = new Uint16Array(n * 2); let o = 0; for (let i = 0; i < l.length; i += 2) for (let k = 0; k < l[i + 1]; k++, o += 2) { out[o] = l[i]; out[o + 1] = l[i] / 65536; } return out; };
 const packMap = m => { const out = []; for (const v of m) { const n = out.length; if (n && out[n - 2] === v) out[n - 1]++; else out.push(v, 1); } return out; };
 const openMap = l => { const out = []; for (let i = 0; i < l.length; i += 2) for (let k = 0; k < l[i + 1]; k++) out.push(l[i]); return out; };
 const packPal = p => { let s = ''; for (const v of p) s += v.toString(16).padStart(2, '0'); return s; };
