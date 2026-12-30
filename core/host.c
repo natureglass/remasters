@@ -94,8 +94,11 @@ int EXPORT(rm_start)(int rate, int region)
   system_reset();
   return vdp_pal ? 50 : 60;
 }
-void EXPORT(rm_reset)(void) { system_reset(); }
-void EXPORT(rm_soft_reset)(void) { gen_reset(0); }
+/* The speed of the main processor: 65536 is that of the console, and lower is faster. Starting a game sets it back,
+   but a reset or a saved game doesn't change it. */
+void EXPORT(rm_clock)(int ratio) { m68k.cycle_ratio = ratio; }
+void EXPORT(rm_reset)(void) { int r = m68k.cycle_ratio; system_reset(); m68k.cycle_ratio = r; }
+void EXPORT(rm_soft_reset)(void) { int r = m68k.cycle_ratio; gen_reset(0); m68k.cycle_ratio = r; }
 
 int EXPORT(rm_frame)(int p1, int p2, int skip)
 {
@@ -132,7 +135,7 @@ int EXPORT(rm_mem)(int what)
 
 uint8 *EXPORT(rm_state_buffer)(void) { return state_buf; }
 int EXPORT(rm_state_save)(void) { return state_save(state_buf); }
-int EXPORT(rm_state_load)(void) { return state_load(state_buf); }
+int EXPORT(rm_state_load)(void) { int r = m68k.cycle_ratio, n = state_load(state_buf); m68k.cycle_ratio = r; return n; }
 uint8 *EXPORT(rm_ram)(void) { return work_ram; }
 uint8 *EXPORT(rm_sram)(void) { return sram.on ? sram.sram : 0; }
 

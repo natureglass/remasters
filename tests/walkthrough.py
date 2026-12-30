@@ -25,6 +25,8 @@ with sync_playwright() as p:
     pg.click('#lever >> text=Compare'); pg.wait_for_timeout(200); ok('compare shows both', ev("!document.querySelector('#split').hidden && !document.querySelector('#hd').hidden")); pg.click('#lever >> text=HD')
     pg.click('#save'); pg.wait_for_timeout(500); s = ev('remasters.engine.c.frame'); pg.wait_for_timeout(800); pg.click('#load'); pg.wait_for_timeout(400); ok('save and load work', until("!document.querySelector('#load').disabled"))
     pg.click('#pause'); pg.wait_for_timeout(200); a = ev('remasters.engine.c.frame'); pg.wait_for_timeout(300); ok('pause stops the game', a == ev('remasters.engine.c.frame')); pg.click('#pause')
+    shape = "(() => { const a = document.querySelector('#screen').getBoundingClientRect(), b = document.querySelector('#classic').getBoundingClientRect(); return [a.width / a.height, b.height / a.height]; })()"; r0 = ev(shape); ev("(() => { const a = remasters.engine.area; a.set([{ of: [320, 224], show: [0, 0, 320, 200], always: true }]); })()"); pg.wait_for_timeout(500); r1 = ev(shape); ev("remasters.engine.area.set([])"); pg.wait_for_timeout(500)
+    ok('a display area changes the shape of the screen, not of the pixels', abs(r0[0] - 10 / 7) < 0.02 and abs(r1[0] - 1.6) < 0.02 and abs(r1[1] - 1.12) < 0.02 and ev(shape) == r0, (r0, r1))
     pg.click('#smooth'); ok('smooth motion can be switched off', ev("!remasters.engine.smooth && localStorage.smooth === '0'")); pg.click('#smooth'); ok('and on again', ev("remasters.engine.smooth && localStorage.smooth === '1'"))
     pg.click('text=Stop using'); ok('a remaster can be switched off', until('remasters.state.stack.length === 0')); pg.click('text=Use this'); ok('and on again', until('remasters.state.stack.length === 1'))
     # Studio

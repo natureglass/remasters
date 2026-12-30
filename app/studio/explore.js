@@ -25,7 +25,7 @@ export class Explorer {
   branch(parent, pads, set, info = {}) { const n = this.add({ parent, pads, set, depth: parent.depth + pads.length, level: parent.level, keys: this.fresh, ...info }); this.fresh = []; this.post('node', n); return n; }
   // Puts the console at a node, also when its saved moment was thrown away. Getting there doesn't count as playing.
   goto(n) { const way = [], { frames } = this; while (!n.snap) { way.push(n); n = n.parent; } this.core.restore(n.snap); while (way.length) { const q = way.pop(); this.run(q); q.snap = this.core.snap(); } this.frames = frames; }
-  run({ pads, set }, from = 0, to = pads.length) { const cheat = pokes(set, this.core.poke); this.core.setCapture(0); for (let i = 0; i < to; i++) { if (i < from) continue; cheat(i); this.core.frame(pads[i] & 0xffff, pads[i] >>> 16, 1); this.frames++; } }
+  run({ pads, set, clock }, from = 0, to = pads.length) { this.core.clock(clock); const cheat = pokes(set, this.core.poke); this.core.setCapture(0); for (let i = 0; i < to; i++) { if (i < from) continue; cheat(i); this.core.frame(pads[i] & 0xffff, pads[i] >>> 16, 1); this.frames++; } }
 
   // Everything pressed and changed from the first moment up to a node, and a way to go back to any frame of that.
   line(n, pads = [], set = []) { const way = []; for (let q = n; q; q = q.parent) way.push(q); const out = { pads: [], set: [], stops: [] }; for (const q of way.reverse()) { this.join(out, q.pads, q.set); out.stops.push([out.pads.length, q]); } this.join(out, pads, set); return out; }
@@ -163,14 +163,15 @@ export class Explorer {
 
   /* a person playing --------------------------------------------------------------- */
   // Goes along with what somebody plays, in pieces of the same length for every explorer.
-  follow(pads, set, begin) {
+  follow(pads, set, begin, clock) {
     if (begin) { const { core } = this; core.restore(this.ids.get('root').snap); if (begin.sram) core.setSram(begin.sram); if (begin.state) core.load(begin.state); this.at = this.root(begin); }
     else this.at ??= this.ids.get('root');
-    this.goto(this.at); const cheat = pokes(set, this.core.poke); this.fresh = []; this.shown = null; let last = null; pads.forEach((p, i) => { cheat(i); const look = i % LOOK === LOOK - 1; this.step(p, look, i % LOOK === LOOK - 2); if (look) { last = this.look(); this.elsewhere(last); } if (p) this.like.push(p & 0xffff); });
-    this.at = this.branch(this.at, pads, set, { id: 'you' + (this.yours = (this.yours || 0) + 1), user: true, view: last, gain: 5 }); this.trim();
+    this.goto(this.at); this.core.clock(clock); const cheat = pokes(set, this.core.poke); this.fresh = []; this.shown = null; let last = null; pads.forEach((p, i) => { cheat(i); const look = i % LOOK === LOOK - 1; this.step(p, look, i % LOOK === LOOK - 2); if (look) { last = this.look(); this.elsewhere(last); } if (p) this.like.push(p & 0xffff); });
+    this.at = this.branch(this.at, pads, set, { id: 'you' + (this.yours = (this.yours || 0) + 1), user: true, view: last, gain: 5, ...(clock ? { clock } : {}) }); this.trim();
   }
-  // Takes up what was found on another day: the pieces, and the names of everything that is known already.
-  resume(segs, known) { const l = segs.map(s => { const pads = Array.from({ length: s.pads.length / 2 }, (_, i) => s.pads[i * 2] | s.pads[i * 2 + 1] << 16); return pads; }), at = []; segs.forEach((s, i) => { if (s.begin || (s.from >= 0 && !at[s.from])) return; const parent = s.from >= 0 ? at[s.from] : this.ids.get('root'); at[i] = this.add({ id: 's' + i, parent, pads: l[i], set: s.set || [], snap: null, old: true, depth: parent.depth + l[i].length, level: s.level || 0, gain: 1 }); }); for (const k of known.keys) (typeof k === 'string' ? this.sprites : this.tiles).set(k, 1); for (const k of known.places) this.places.set(k, 1); this.levels = known.levels || 0; for (const a of known.keep || []) this.know(a); }
+  // Takes up what was found on another day: the pieces, and the names of everything that is known already. Exploring is
+  // always done at the speed of the console, so it doesn't go on from what was played at another one.
+  resume(segs, known) { const l = segs.map(s => { const pads = Array.from({ length: s.pads.length / 2 }, (_, i) => s.pads[i * 2] | s.pads[i * 2 + 1] << 16); return pads; }), at = []; segs.forEach((s, i) => { if (s.begin || s.clock || (s.from >= 0 && !at[s.from])) return; const parent = s.from >= 0 ? at[s.from] : this.ids.get('root'); at[i] = this.add({ id: 's' + i, parent, pads: l[i], set: s.set || [], snap: null, old: true, depth: parent.depth + l[i].length, level: s.level || 0, gain: 1 }); }); for (const k of known.keys) (typeof k === 'string' ? this.sprites : this.tiles).set(k, 1); for (const k of known.places) this.places.set(k, 1); this.levels = known.levels || 0; for (const a of known.keep || []) this.know(a); }
 
   /* all together ------------------------------------------------------------------------ */
   /* rounds ------------------------------------------------------------------------ */

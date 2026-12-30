@@ -31,7 +31,7 @@ export function makeStarter(p, info) {
   // The set stays as it is, and what this project added comes after it. From now on that is part of the set too.
   j.sheets = (p.pages || []).filter(g => !g.spare).map(g => ({ name: g.name, code: g.code, kind: g.kind, size: g.size, weight: g.weight, items: g.items.filter(it => it.t === 'frame' ? left.has(it.key) : it.t !== 'tile' || tiles.has(it.id)) })).filter(g => g.items.length);
   for (const g of j.sheets) { const n = numbers[g.kind] = (numbers[g.kind] || 0) + 1; if (g.name.startsWith('extra-')) g.name = `${g.kind}-${String(n).padStart(2, '0')}`; else numbers[g.kind] = +/\d+$/.exec(g.name)[0]; }
-  j.recordings = segs.map(s => ({ ...(s.from >= 0 ? { from: s.from } : {}), pads: packPads(s.pads), ...(s.set?.length ? { set: s.set } : {}), look: s.look })); if (p.known?.levels) j.levels = p.known.levels; if (p.known?.keep?.length) j.energy = p.known.keep[0]; return j;
+  j.recordings = segs.map(s => ({ ...(s.from >= 0 ? { from: s.from } : {}), pads: packPads(s.pads), ...(s.set?.length ? { set: s.set } : {}), ...(s.clock ? { clock: s.clock } : {}), look: s.look })); if (p.known?.levels) j.levels = p.known.levels; if (p.known?.keep?.length) j.energy = p.known.keep[0]; return j;
 }
 // Adds what this project found to the starter that is published. All that is in it stays as it is, and in its place.
 export function growStarter(base, p, { author }) {
@@ -51,8 +51,8 @@ export function growStarter(base, p, { author }) {
   const codes = new Set(j.sheets.map(g => g.code)), last = {}; for (const g of j.sheets) last[g.kind] = Math.max(last[g.kind] || 0, +/\d+$/.exec(g.name)[0]);
   for (const g of p.pages || []) { if (g.spare || codes.has(g.code)) continue; const items = g.items.filter(it => it.t === 'frame' ? have.frame.has(it.key) : have[it.t].has(it.id)); if (!items.length) continue; const n = last[g.kind] = (last[g.kind] || 0) + 1; j.sheets.push({ name: `${g.kind}-${String(n).padStart(2, '0')}`, code: g.code, kind: g.kind, size: g.size, weight: g.weight, items }); }
   // the recordings that show the new things, and the way there
-  const need = wanted(j), fresh = { sprites: need.sprites.filter(k => !w.sprites.includes(k)), tiles: need.tiles.filter(k => !w.tiles.includes(k)) }, l = looks(own, fresh), way = prune(own.map((s, i) => ({ ...s, look: l[i] })), s => s.look.length), key = (from, r) => JSON.stringify([from, r.pads, r.set || []]), known = new Map(j.recordings.map((r, i) => [key(r.from ?? -1, r), i])), to = [];
-  way.forEach((s, i) => { const from = s.from >= 0 ? to[s.from] : -1, r = { ...(from >= 0 ? { from } : {}), pads: packPads(s.pads), ...(s.set?.length ? { set: s.set } : {}), look: s.look }, k = known.get(key(from, r)); to[i] = k !== undefined && !s.look.length ? k : j.recordings.push(r) - 1; });
+  const need = wanted(j), fresh = { sprites: need.sprites.filter(k => !w.sprites.includes(k)), tiles: need.tiles.filter(k => !w.tiles.includes(k)) }, l = looks(own, fresh), way = prune(own.map((s, i) => ({ ...s, look: l[i] })), s => s.look.length), key = (from, r) => JSON.stringify([from, r.pads, r.set || [], r.clock]), known = new Map(j.recordings.map((r, i) => [key(r.from ?? -1, r), i])), to = [];
+  way.forEach((s, i) => { const from = s.from >= 0 ? to[s.from] : -1, r = { ...(from >= 0 ? { from } : {}), pads: packPads(s.pads), ...(s.set?.length ? { set: s.set } : {}), ...(s.clock ? { clock: s.clock } : {}), look: s.look }, k = known.get(key(from, r)); to[i] = k !== undefined && !s.look.length ? k : j.recordings.push(r) - 1; });
   if (author && !(j.author || '').split(', ').includes(author)) j.author = j.author ? `${j.author}, ${author}` : author; if (!j.levels && p.known?.levels) j.levels = p.known.levels; if (j.energy === undefined && p.known?.keep?.length) j.energy = p.known.keep[0]; return j;
 }
 // Which version of a set this is. Sheets are only ever added, so the number of them and the last code will do.
@@ -62,8 +62,9 @@ function describe(p, info) {
   // the palette line of every pixel of a map, stored per cell
   const lines = s => { const out = []; for (let r = 0; r < s.h; r++) for (let c = 0; c < s.w; c++) { let v = 0; for (let y = 0; y < 8 && !v; y++) for (let x = 0; x < 8 && !v; x++) v = s.px[(r * 8 + y) * s.w * 8 + c * 8 + x]; out.push(v ? (v >> 4) & 3 : 0); } return out; };
   // things that were deleted here, but are part of the set, and those that only the sheets still need
-  const S = p.set, pics = new Set(p.objects.flatMap(o => o.frames.map(f => f.key))), pages = (p.pages || []).filter(g => !g.spare), need = new Set(pages.flatMap(g => g.items.map(it => it.id))), rest = (have, more) => [...new Map(more.filter(x => need.has(x.id) && !have.some(q => q.id === x.id)).map(x => [x.id, x])).values()];
-  const objects = [...p.objects, ...(S?.objects || []).map(o => ({ ...o, frames: o.frames.filter(f => !pics.has(f.key)) })).filter(o => o.frames.length)], oldScenes = rest(p.scenes, [...p.archive?.scenes || [], ...S?.scenes || [], ...S?.archive.scenes || []]), oldWalls = rest(p.blocks, [...p.archive?.blocks || [], ...S?.archive.blocks || []]);
+  // a pose that came with a finished remaster, and wasn't seen in the game here yet, has art but nothing to describe
+  const S = p.set, mine = p.objects.map(o => ({ ...o, frames: o.frames.filter(f => f.palette) })), pics = new Set(mine.flatMap(o => o.frames.map(f => f.key))), pages = (p.pages || []).filter(g => !g.spare), need = new Set(pages.flatMap(g => g.items.map(it => it.id))), rest = (have, more) => [...new Map(more.filter(x => need.has(x.id) && !have.some(q => q.id === x.id)).map(x => [x.id, x])).values()];
+  const objects = [...mine, ...(S?.objects || []).map(o => ({ ...o, frames: o.frames.filter(f => !pics.has(f.key)) })).filter(o => o.frames.length)], oldScenes = rest(p.scenes, [...p.archive?.scenes || [], ...S?.scenes || [], ...S?.archive.scenes || []]), oldWalls = rest(p.blocks, [...p.archive?.blocks || [], ...S?.archive.blocks || []]);
   return { format: FORMAT, kind: STARTER, ...info, roms: [{ label: p.rom.label, sha256: p.rom.sha256 }], scale: p.scale, palettes: pals,
     objects: objects.map(o => ({ id: o.id, name: o.name, frames: o.frames.map(f => ({ pieces: f.pieces, lines: f.lines, size: f.size, palette: pal(f.palette), colors: f.colors, ticks: f.ticks, seen: f.seen })) })),
     scenes: [...p.scenes.filter(s => s.px), ...oldScenes].map(s => ({ id: s.id, ...(oldScenes.includes(s) ? { old: true } : {}), name: s.name, plane: s.plane, w: s.w, h: s.h, tiles: s.tiles, extra: s.extra, map: packMap(s.map), shown: packMap(s.shown), lines: packMap(lines(s)), palette: pal(s.palette), weight: Math.round(s.weight) })),
@@ -73,7 +74,7 @@ function describe(p, info) {
 }
 // What to look for while replaying.
 export const wanted = j => ({ sprites: [...new Set(j.objects.flatMap(o => o.frames.flatMap(f => f.pieces.map(q => q[0] + q[1] + q[2]))))], tiles: [...new Set([...j.tiles.map(t => t[0]), ...j.scenes.flatMap(s => [...s.tiles, ...s.extra || []]), ...j.walls.flatMap(b => b.cells.map(c => c[2]))])].filter(h => !/^0+$/.test(h)) });
-export const recordings = j => j.recordings.map(r => ({ from: r.from ?? -1, pads: openPads(r.pads), set: r.set || [], look: r.look || [] }));
+export const recordings = j => j.recordings.map(r => ({ from: r.from ?? -1, pads: openPads(r.pads), set: r.set || [], ...(r.clock ? { clock: r.clock } : {}), look: r.look || [] }));
 
 export class Harvest {
   constructor(want) { this.sprites = new Set(want.sprites); this.tiles = new Map(want.tiles.map(h => [tileKey(parseInt(h.slice(0, 8), 16), parseInt(h.slice(8), 16) | 0), h])); this.out = { sprites: {}, tiles: {} }; this.where = []; }
@@ -113,7 +114,7 @@ export function mergeKnown(a, b) {
 // The recordings of the set and of the project, one after the other. Pieces that are in both are kept once.
 export function joinSegs(lists) {
   const out = [], have = new Map(); for (const l of lists) { const to = []; l.forEach((s, i) => {
-    const from = s.from >= 0 ? to[s.from] : -1; let h = 2166136261; for (const v of s.pads) h = Math.imul(h ^ v, 16777619); const key = [from, s.pads.length, h, JSON.stringify(s.set || []), s.begin ? out.length : ''].join(); let k = have.get(key);
+    const from = s.from >= 0 ? to[s.from] : -1; let h = 2166136261; for (const v of s.pads) h = Math.imul(h ^ v, 16777619); const key = [from, s.pads.length, h, JSON.stringify(s.set || []), s.clock, s.begin ? out.length : ''].join(); let k = have.get(key);
     if (k === undefined) { k = out.push({ ...s, from }) - 1; have.set(key, k); } else { const a = out[k]; a.good ||= s.good; if (s.firsts) { a.firsts = { sprites: { ...s.firsts.sprites, ...a.firsts?.sprites }, tiles: { ...s.firsts.tiles, ...a.firsts?.tiles } }; } } to[i] = k; }); }
   return out;
 }

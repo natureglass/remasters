@@ -57,7 +57,7 @@
       </div>
       <div id="screen" tabindex="-1">
         <canvas id="classic" width="320" height="224"></canvas>
-        <canvas id="hd" hidden></canvas>
+        <div id="after"><canvas id="hd" hidden></canvas></div>
         <canvas id="pick" width="320" height="224" hidden></canvas>
         <div id="split" hidden role="slider" tabindex="0" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
         <div id="cover" hidden><span></span></div>
@@ -72,6 +72,7 @@
           <button id="pause">Pause</button><button id="save">Save</button><button id="load">Load</button>
           <label class="vol">Volume <input id="volume" type="range" min="0" max="100" value="80"></label>
           <label class="vol" title="Many games move things every second or third frame only. In HD they glide instead."><input id="smooth" type="checkbox" checked> Smooth motion</label>
+          <label class="vol" id="boost-box" hidden title="This remaster runs the processor of the console faster, so that busy scenes don't slow down. They are harder that way. Classic always runs as it was."><input id="boost" type="checkbox" checked> Less slowdown</label>
           <button id="full">Full screen</button><button id="reset">Restart game</button>
         </div>
         <p id="hint">Arrow keys to move, Z X C for A B C, Enter for Start, H to switch version. Gamepads work too.</p>

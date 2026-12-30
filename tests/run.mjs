@@ -2,6 +2,7 @@
 import fs from 'fs'; import path from 'path'; import assert from 'assert/strict'; import { fileURLToPath } from 'url';
 import { match } from './match.mjs'; import { createCore, BUTTONS as B } from '../app/core.js'; import { Capture } from '../app/capture.js'; import { Matcher, tint } from '../app/hd/matcher.js';
 import { checkPack, normaliseRom, romInfo, whenTrue, sha256, openPackZip, zipPack } from '../app/hd/pack.js'; import { confidence, score, forRom } from '../app/library.js';
+const WEAK = 0.3; // at this speed the demo game slows down
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), rom = new Uint8Array(fs.readFileSync(root + '/demo/dragons-castle.bin')); let n = 0;
 const test = async (name, f) => { try { await f(); n++; console.log('ok   ' + name); } catch (e) { console.log('FAIL ' + name + '\n     ' + (e.message || e)); process.exitCode = 1; } };
 
@@ -65,6 +66,7 @@ await test('everybody gets the same sheets, and those never change', async () =>
   // what was added can be opened from the ROM by somebody else, with every picture
   const core2 = await createCore(wasm), recs2 = St.recordings(j2), h2 = new St.Harvest(St.wanted(j2)), at2 = recs2.map(r => new Set(r.look)); let buf2; await walk(core2, rom, 0, recs2, { want: (i, f) => at2[i].has(f), each: (i, f) => { buf2 = core2.capture(buf2); h2.add(new Capture(buf2, core2.layout), i, f); } }); assert.equal(h2.result().missing, 0); assert.ok(j2.recordings.length > j1.recordings.length);
   assert.deepEqual(JSON.stringify(St.growStarter(j2, s, { author: 'B' })), JSON.stringify(j2)); // a second time adds nothing
+  s.objects[0].frames.push({ key: 'x', pieces: [['0123456789abcdef', 1, 1, 0, 0, 0]], size: [8, 8], hd: [null] }); assert.deepEqual(JSON.stringify(St.growStarter(j2, s, { author: 'B' })), JSON.stringify(j2)); assert.deepEqual(checkStarter(St.makeStarter(s, { game: 'g', author: 'B' })), []); s.objects[0].frames.pop(); // art of a pose that never came by here
   for (const [f, say] of [[j => j.recordings.pop(), /recordings is gone/], [j => j.objects.splice(1), /objects are gone/], [j => { j.tiles[0][1] ^= 1; }, /loose tiles is gone/], [j => j.scenes.shift(), /backgrounds/], [j => { j.author = 'C'; }, /no longer named/], [j => { j.weightless = 1; }, /adds no new sheets/], [j => { j.objects.reverse(); }, /objects/], [j => { j.about = 'Nicer words'; }, /^$/], [j => { j.sheets.push({ ...j.sheets[0], name: 'sprites-98', code: 'zzzzz' }); }, /on published sheets already/]]) { const x = structuredClone(j2); f(x); assert.match(checkGrown(j2, x).join(), say, String(f)); } assert.ok(j2.sheets.length >= j1.sheets.length); assert.match(checkGrown(j2, { ...j2, sheets: j2.sheets.slice(1) }).join(), /is gone/); assert.match(checkGrown(j2, { ...j2, sheets: j2.sheets.map((g, i) => i ? g : { ...g, items: g.items.slice(1) }) }).join(), /was changed/);
 });
 await test('effects go with the sprites of the game', async () => {
@@ -109,6 +111,51 @@ await test('looking ahead changes nothing, and things glide to where they really
   const f = t => ({ list: [{ x: 100, y: 90 - 9 * Math.floor(t / 3), w: 1, h: 1, tile: 5, pal: 0 }, { x: 20, y: 20, w: 1, h: 1, tile: 6, pal: 1 }], line: new Int16Array(960).fill(0).map((_, i) => i % 4 === 1 ? 2 * Math.floor(t / 3) : 0), W: 512, H: 256, ok: true }), st = (since, vy) => ({ since, vx: 0, vy, wait: vy ? 3 : 0 }), y = [];
   for (let t = 3; t < 9; t++) { const at = [0, 1, 2, 3, 4].map(k => f(t + k)); M.now = { f: at[0], st: [st(t % 3, -9), st(8, 0)], line: Array.from({ length: 480 }, (_, i) => st(t % 3, i % 2 ? 0 : -2)) }; M.plan = { t: 0, at, to: at.slice(1).map(() => [0, 1]) }; const s = M.shift(); y.push([+(at[0].list[0].y + (s?.spr[1] || 0)).toFixed(2), s?.spr[3] || 0, +((s?.line?.[401] || 0) - 2 * Math.floor(t / 3)).toFixed(2)]); }
   assert.deepEqual(y, [[81, 0, -2], [78, 0, -2.67], [75, 0, -3.33], [72, 0, -4], [69, 0, -4.67], [66, 0, -5.33]]);
+});
+await test('sprites are recognised in the next frame, also when they look the same', async () => {
+  const { match, Motion } = await import('../app/motion.js'), S = (x, y, w = 1, h = w, tile = 5, pal = 0) => ({ x, y, w, h, tile, pal }), st = (vx = 0, vy = 0, since = 2, wait = vx || vy ? 3 : 0) => ({ since, vx, vy, wait }), to = (a, s, b) => [...match(a, s, b)];
+  // the balls of a worm are 4 pixels apart and move 5: every ball lands near the place of the one before it
+  const worm = d => [0, 1, 2, 3, 4, 5, 6].map(i => S(130, 90 - i * 4 + d)), all = [0, 1, 2, 3, 4, 5, 6]; assert.deepEqual(to(worm(0), all.map(() => st(0, 5)), worm(5)), all); assert.deepEqual(to(worm(0), all.map(() => st(0, 5, 0)), worm(0)), all);
+  assert.deepEqual(to(worm(0), all.map(() => st()), worm(5)), all); // also when nothing is known about it yet
+  // a row of shots: the last one is gone, and a new one starts just behind the first
+  const shots = [2, 25, 50, 68, 95, 122].map(y => S(185, y)); assert.deepEqual(to(shots, shots.map(() => st(0, -9)), [16, 41, 59, 86, 113, 131].map(y => S(185, y))), [-1, 0, 1, 2, 3, 4]); assert.deepEqual(to([S(185, 122)], [st(0, -9, 2, 0)], [S(185, 113), S(185, 131)]), [0]);
+  // a pose of another size, and a game that shuffles its sprites
+  assert.deepEqual(to([S(248, 23, 2, 2, 952)], [st(-6, 6)], [S(242, 33, 2, 1, 956)]), [0]); const many = [10, 60, 110, 160, 210, 260].map(x => S(x, 100, 2)); assert.deepEqual(to(many, many.map(() => st()), many.map((_, i) => many[(i + 3) % 6])), [3, 4, 5, 0, 1, 2]);
+  // flames that flicker under a ship go along with it. A shot that leaves it doesn't.
+  const M = new Motion(null), at = [0, 1, 2, 3, 4, 5, 6].map(t => { const n = Math.floor(t / 3); return { list: [S(100 - 3 * n, 124 + [0, 5, 1][n]), S(108, 92 - 9 * n), S(96 - 3 * n, 100, 4)] }; }); M.plan = { t: 1, at, to: at.slice(1).map(() => [0, 1, 2]) }; M.now = { f: { ...at[1], line: new Int16Array(960) }, st: [st(-3, 5, 1), st(0, -9, 1), st(-3, 0, 1)], line: Array.from({ length: 480 }, () => st(0, 0, 8)) }; M.row = () => null; M.alike = () => true;
+  assert.deepEqual([...M.shift().spr.slice(0, 6)], [-1, 0, 0, -3, -1, 0]);
+});
+await test('play at another speed is repeated exactly, also after a reset or a saved game', async () => {
+  const { follow } = await import('../app/core.js'), { path: line, walk } = await import('../app/studio/tree.js'), { Helper } = await import('../app/studio/helper.js'), { joinSegs } = await import('../app/studio/starter.js'), wasm = fs.readFileSync(root + '/app/core.wasm');
+  const pad = i => (i > 170 && i < 176) || (i > 306 && i < 312) ? B.start : i > 500 ? B.right | (i % 70 < 9 ? B.c : 0) : 0, eq = (a, b, m) => assert.ok(Buffer.from(a).equals(Buffer.from(b)), m), sees = (a, b, m) => { eq(a.ram(), b.ram(), m); eq(new Capture(a.capture(), a.layout).screen, new Capture(b.capture(), b.layout).screen, m); };
+  // played: at normal speed, then faster, then at normal speed again
+  const live = await createCore(wasm); live.start(rom, 48000, 0); const pieces = [[null, undefined, 0, 560], [undefined, 1.5, 560, 900], [undefined, undefined, 900, 1100]].map(([begin, clock, a, b]) => { live.clock(clock); const pads = []; for (let i = a; i < b; i++) { pads.push(pad(i)); live.frame(pad(i)); } return { begin, clock, pads, set: [] }; });
+  const got = []; const H = new Helper(m => m.node && got.push(m.node)); await H.open({ wasm, rom, region: 0, known: null }); H.lane({ i: 0, seed: 1 }); H.follow({ pieces }); sees(H.core, live, 'going along'); assert.equal(got.filter(n => n.clock === 1.5).length, 3);
+  const at = new Map(), segs = got.map(n => { at.set(n.id, at.size); const pads = new Uint16Array(n.pads.length * 2); n.pads.forEach((v, i) => { pads[i * 2] = v; }); return { from: at.get(n.parent) ?? -1, pads, set: n.set, ...(n.clock ? { clock: n.clock } : {}) }; });
+  const r = line(segs, segs.length - 1), C = await createCore(wasm), f = follow(r, C); assert.deepEqual(r.clock, [[560, 1.5], [900, 1]]); C.start(rom, 48000, 0); for (let i = 0; i < r.pads.length / 2; i++) { f(i); C.frame(r.pads[i * 2], r.pads[i * 2 + 1]); } sees(C, live, 'one after the other');
+  const W = await createCore(wasm); let last = null; await walk(W, rom, 0, segs, { want: (i, f) => i === segs.length - 1 && f === segs[i].pads.length / 2 - 1, each: () => { last = W.ram(); } }); eq(last, live.ram(), 'as a tree');
+  assert.equal(joinSegs([segs, segs]).length, segs.length); assert.equal(joinSegs([segs, segs.map(({ clock, ...s }) => s)]).length, segs.length * 2 - 5); // the first five are the same
+  // it stays on, whatever is loaded, until another game starts
+  const go = (c, n = 90) => { for (let i = 0; i < n; i++) c.frame(pad(900 + i)); return c.ram(); }, [x, y] = [await createCore(wasm), await createCore(wasm)]; for (const c of [x, y]) c.start(rom, 48000, 0); x.clock(1.5); go(x, 200); const s = x.save(); x.load(s); y.load(s); y.clock(1.5); eq(go(x), go(y), 'loaded'); x.reset(); y.reset(); y.clock(1.5); eq(go(x), go(y), 'reset'); x.start(rom, 48000, 0); y.start(rom, 48000, 0); eq(go(x), go(y), 'another game');
+});
+await test('the Studio finds out whether a game slows down', async () => {
+  const { pace } = await import('../app/studio/pace.js'), core = await createCore(fs.readFileSync(root + '/app/core.wasm')), pads = new Uint16Array(3000); for (let i = 0; i < 1500; i++) pads[i * 2] = (i > 170 && i < 176) || (i > 306 && i < 312) ? B.start : i > 500 ? B.right | (i % 70 < 9 ? B.c : 0) : 0; const segs = [{ from: -1, pads, set: [] }];
+  const r = await pace(core, rom, 0, segs); assert.ok(r.seen > 8); assert.equal(r.slow, 0); assert.equal(r.speed, 1);
+  // the same game on a console that is too slow for it
+  const weak = { ...core, clock: (v = 1) => core.clock(v * WEAK), start: (...a) => { const hz = core.start(...a); core.clock(WEAK); return hz; } }, q = await pace(weak, rom, 0, segs); assert.ok(q.slow > 3, `slow at ${q.slow} of ${q.seen}`); assert.ok(q.speed > 1.1, q.speed);
+});
+await test('a remaster may ask for a faster processor, within limits', async () => {
+  const P = await import('../app/studio/project.js'), p = { format: 1, id: 'aa', name: 'a', version: '1', game: 'g', author: 'a', licence: 'l', scale: 4, roms: [{ label: 'x', sha256: 'a'.repeat(64) }], objects: [], scenes: [], music: [] }; for (const v of [1.1, 1.4, 2]) assert.deepEqual(checkPack({ ...p, cpu: v }), checkPack(p)); for (const v of [1, 0.5, 2.1, 1.45, '1.5', null, NaN]) assert.match(checkPack({ ...p, cpu: v }).join(), /"cpu"/);
+  const q = P.newProject({ sha256: 'a'.repeat(64), title: 'G', label: 'x' }); assert.ok(!('cpu' in (await P.buildPack(q)).json)); q.cpu = 1.4; const made = await P.buildPack(q); assert.equal(made.json.cpu, 1.4); assert.equal((await P.fromPack(q.rom, made)).cpu, 1.4);
+});
+await test('the display area leaves out empty bars, and never hides what the game draws', async () => {
+  const { Area, Borders } = await import('../app/area.js'), of = [320, 224], low = { of, show: [0, 0, 320, 200] }, mid = { of, show: [0, 12, 320, 200] };
+  const pic = (y0, y1, x0 = 0, x1 = 320) => { const buf = new ArrayBuffer(320 * 240 * 4), p = new Uint32Array(buf); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) p[y * 320 + x] = 5 + (x ^ y) % 7; return { buf, screen: new Uint8Array(buf), w: 320, h: 224 }; }, A = new Area(), see = (c, n) => { for (let i = 0; i < n; i++) A.step(c); return A.now; };
+  A.set([low, mid]); assert.equal(see(pic(0, 200), 1), low); assert.equal(see(pic(12, 212), 2), low); assert.equal(see(pic(12, 212), 1), mid); assert.equal(see(pic(0, 0), 50), mid); assert.equal(see(pic(0, 224), 3), null); assert.equal(see(pic(0, 200), 11), null); assert.equal(see(pic(0, 200), 1), low);
+  const a = A.layout(320, 224); assert.ok(Math.abs(a.ratio - 1.6) < 1e-9 && Math.abs(a.h - 112) < 1e-9 && a.y === 0 && a.w === 100); see(pic(0, 224), 3); const b = A.layout(320, 224); assert.ok(b.ratio === a.ratio && Math.abs(b.h - 100) < 1e-9 && Math.abs(b.x * 2 + b.w - 100) < 1e-9); // the same frame, with all of it inside
+  A.set([{ ...low, always: true }]); assert.ok(see(pic(0, 224), 5).always); A.set([]); assert.equal(A.layout(320, 224).ratio, 10 / 7);
+  const B = new Borders(); for (let i = 0; i < 70; i++) B.add(pic(0, 200)); for (let i = 0; i < 20; i++) B.add(pic(12, 212)); for (let i = 0; i < 9; i++) B.add(pic(0, 180 - i)); B.add(pic(60, 90)); assert.deepEqual(B.areas(), [low, mid]); const F = new Borders(); for (let i = 0; i < 90; i++) F.add(pic(0, 224)); for (let i = 0; i < 20; i++) F.add(pic(0, 200)); assert.deepEqual(F.areas(), []);
+  const p = { format: 1, id: 'aa', name: 'a', version: '1', game: 'g', author: 'a', licence: 'l', scale: 4, roms: [{ label: 'x', sha256: 'a'.repeat(64) }], objects: [], scenes: [], music: [] }; assert.deepEqual(checkPack({ ...p, area: [low, mid] }), checkPack(p)); assert.match(checkPack({ ...p, area: [{ of, show: [0, 30, 320, 200] }] }).join(), /"area"/);
 });
 await test('memory rules only run on the listed ROM', () => { const ram = new Uint8Array(65536); ram[0xf600] = 5; assert.ok(whenTrue({ ram: 'F600', value: 5 }, ram, true)); assert.ok(!whenTrue({ ram: 'F600', value: 5 }, ram, false)); assert.ok(!whenTrue([{ ram: 'F600', value: 5 }, { ram: 'F601', op: '>', value: 0 }], ram, true)); });
 await test('many good votes beat one perfect vote, and unfinished packs rank lower', () => {

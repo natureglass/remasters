@@ -5,12 +5,13 @@ import * as db from '../store.js';
 import { Matcher } from '../hd/matcher.js';
 import { planPages, rebuild, recognise } from './pages.js';
 import { makeStarter, growStarter } from './starter.js';
+import { bars } from '../area.js';
 import { checkStarter, checkGrown, grownBy } from '../hd/pack.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
 import { Effecting } from './effectpanel.js';
 import { CONFIG } from '../config.js';
-import { CHANNELS, openPackZip, openPackUrl } from '../hd/pack.js';
+import { CHANNELS, SPEEDS, openPackZip, openPackUrl } from '../hd/pack.js';
 
 const STEPS = [['explore', 'Explore'], ['sheets', 'Paint'], ['music', 'Music'], ['pack', 'Finish']];
 const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
@@ -32,11 +33,11 @@ export class Studio {
     await this.flush(); this.leave(); this.rom = rom.bytes; this.busy = null; const was = await db.get('projects', rom.sha); this.p = was?.v === P.VERSION ? P.tidyEffects(was) : P.newProject({ sha256: rom.sha, title: rom.title, label: [rom.info.region && 'Region ' + rom.info.region, rom.info.serial].filter(Boolean).join(', ') || 'Original' });
     this.sel = null; this.step = this.p.objects.length || this.p.scenes.length ? 'sheets' : 'explore'; this.index(); this.fetchOfficial();
   }
-  active(on) { if (!on) this.e.unloop(); this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.fetchOfficial(); this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
-  async go(step) { this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.fetchOfficial(); this.sortNow(); }
+  active(on) { if (!on) { this.e.unloop(); this.setArea(false); } this.e.trial = on ? 1 : undefined; this.on = on; $('#pick').hidden = !on; $('#screen').classList.toggle('picking', on && !this.e.running); if (on && this.p) { this.fetchOfficial(); this.findBars(); this.collectPlay()?.catch(e => console.error(e)); this.sortNow(); } }
+  async go(step) { this.setArea(false); if (step !== 'pack') this.e.trial = 1; this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.fetchOfficial(); this.findBars(); this.sortNow(); }
   // what was played gets its place as soon as the game is paused, on the pages that show it
   sortNow() { if (this.on && this.p && part(this.step) && !this.e.running) this.gather()?.catch(e => { console.error(e); toast(e.message || String(e), true); }); }
-  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length ? { pack, exact: true } : null; }
+  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length || pack.json.area || pack.json.cpu ? { pack, exact: true } : null; }
 
   // The project is separate from the remaster that is on. Without its art in the project, a saved file would lack it.
   other() {
@@ -66,14 +67,14 @@ export class Studio {
   }
   found() { const c = this.e.c; return c?.usable && this.finder ? this.finder.objects(c) : []; }
   pick(e) {
-    const r = $('#screen').getBoundingClientRect(), c = this.e.c; if (!c) return; const x = (e.clientX - r.left) / r.width * c.w, y = (e.clientY - r.top) / r.height * c.h;
+    const r = $('#classic').getBoundingClientRect(), c = this.e.c; if (!c) return; const x = (e.clientX - r.left) / r.width * c.w, y = (e.clientY - r.top) / r.height * c.h;
     const hit = this.found().filter(o => x >= o.x && y >= o.y && x < o.x + o.F.frame.size[0] && y < o.y + o.F.frame.size[1]).sort((a, b) => a.order - b.order)[0];
     if (hit) { const o = this.p.objects.find(o => o.id === hit.F.obj.id); if (this.adding) return this.toggleIn(this.adding, o); this.sel = { o, f: o.frames[hit.F.index] }; this.step = 'objects'; this.draw(); this.outline(); this.root.querySelector('.frame.now')?.scrollIntoView({ block: 'nearest' }); }
     else if (c.usable && c.sprites().some(s => c.spriteHash(s) && x >= s.x && y >= s.y && x < s.x + s.w * 8 && y < s.y + s.h * 8)) toast('This sprite is not in your project yet. Choose Paint once more to add what came by since.');
     else toast('This spot is drawn as part of the background, not as a sprite. Look for it under Backgrounds or Loose tiles.');
   }
   outline() {
-    const k = $('#pick'), cx = k.getContext('2d'); cx.clearRect(0, 0, k.width, k.height); if (this.e.running || !this.sel || this.step !== 'objects') return;
+    const k = $('#pick'), cx = k.getContext('2d'); cx.clearRect(0, 0, k.width, k.height); if (this.setting) return this.drawArea(cx); if (this.e.running || !this.sel || this.step !== 'objects') return;
     for (const o of this.found()) if (o.F.obj.id === this.sel.o.id) { const [w, hh] = o.F.frame.size; cx.fillStyle = '#ffb629'; cx.fillRect(o.x - 2, o.y - 2, w + 4, 1); cx.fillRect(o.x - 2, o.y + hh + 1, w + 4, 1); cx.fillRect(o.x - 2, o.y - 2, 1, hh + 4); cx.fillRect(o.x + w + 1, o.y - 2, 1, hh + 4); }
   }
 
@@ -214,15 +215,42 @@ export class Studio {
     const j = growStarter(base, p, { author }), more = j.sheets.length - base.sheets.length; if (!more) { this.draw(); return toast(p.pages.some(g => !g.spare && !codes.has(g.code)) ? 'What you found came from a saved game, so others can\'t repeat it. Play there from the start of the game, and it counts.' : 'Everything you found is on the official sheets already.'); }
     const bad = [...checkStarter(j), ...checkGrown(base, j)]; if (bad.length) throw new Error(`The list could not be saved: ${bad[0]}.`); this.send(j, `Saved. This adds ${grownBy(base, j)}.`);
   }
+  /* the display area --------------------------------------------------------- */
+  // While it is being set, the whole picture shows, with a shade over what goes.
+  setArea(on) { if (!!this.setting === on) return; this.setting = on; this.e.area.all(on); this.e.refresh(); this.outline(); }
+  drawArea(cx) {
+    const c = this.e.c, l = (P.displayArea(this.p) || []).filter(a => c && a.of[0] === c.w && a.of[1] === c.h), a = l.includes(this.areaNow) ? this.areaNow : l.find(a => this.e.area.fits(c, a)) || l[0]; if (!a) return; const [x, y, w, h] = a.show;
+    cx.fillStyle = 'rgb(255 182 41 / .45)'; cx.fillRect(0, 0, c.w, y); cx.fillRect(0, y + h, c.w, c.h); cx.fillRect(0, y, x, h); cx.fillRect(x + w, y, c.w, h);
+  }
+  areaPart() {
+    const p = this.p, l = P.displayArea(p) || [], c = this.e.c, big = l.length && [0, 1].map(i => Math.max(...l.map(a => a.show[i + 2]))), own = Array.isArray(p.area), mine = () => { if (!own) p.area = l.map(a => ({ ...a, of: [...a.of], show: [...a.show] })); return p.area; }, done = () => { this.changed(true); this.outline(); };
+    const cut = a => { const [W, H] = a.of, [x, y, w, h] = a.show; return [y, H - y - h, x, W - x - w]; }, side = (i, k, n) => h('label', {}, n, h('input', { type: 'number', min: 0, max: 96, value: cut(l[i])[k], onfocus: () => { this.areaNow = l[i]; this.outline(); }, onchange: e => { const a = mine()[i], b = cut(a), [W, H] = a.of; b[k] = Math.max(0, Math.min(96, Math.round(+e.target.value) || 0)); a.show = [b[2], b[0], W - b[2] - b[3], H - b[0] - b[1]]; this.areaNow = a; done(); } }));
+    return [h('h3', {}, 'Display area'), h('p', { class: 'fine' }, this.measuring ? 'Looking through the game for black bars. This happens once.' : l.length ? `This game doesn't use the whole screen. Your remaster shows ${big.join(' x ')} of ${l[0].of.join(' x ')}, without the black bars. ${l.length > 1 ? `They are not always at the same place, so there are ${l.length} areas, and the player takes the one that fits. ` : ''}When the game does draw there, the whole picture shows${l.some(a => a.always) ? ', unless you chose otherwise' : ''}.` : p.area === false ? 'The whole picture is shown, with the black bars.' : 'No black bars were found, so the whole picture is shown.'),
+      l.length || p.area === false ? h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', checked: l.length > 0, onchange: e => { if (e.target.checked) delete p.area; else p.area = false; done(); } }), ' Cut off the black bars')) : null,
+      this.measuring || p.area === false ? null : h('details', { open: !!this.setting, ontoggle: e => this.setArea(e.target.open) }, h('summary', {}, 'Set it yourself'), h('p', { class: 'fine' }, 'How much to cut off, in lines of the game. The coloured part goes.'),
+        h('div', { class: 'areas' }, l.map((a, i) => h('div', {}, side(i, 0, 'Top'), side(i, 1, 'Bottom'), side(i, 2, 'Left'), side(i, 3, 'Right'), h('label', { class: 'whole' }, h('input', { type: 'checkbox', checked: !!a.always, onchange: e => { const b = mine()[i]; if (e.target.checked) b.always = true; else delete b.always; this.areaNow = b; done(); } }), 'Also when the game draws there'), h('button', { class: 'link danger', onclick: () => { mine().splice(i, 1); if (!p.area.length) p.area = false; done(); } }, 'Remove')))),
+        h('div', { class: 'row' }, c?.w && l.length < 8 ? h('button', { onclick: () => { const b = bars(c) || [0, 0, 0, 0], a = { of: [c.w, c.h], show: [b[2], b[0], c.w - b[2] - b[3], c.h - b[0] - b[1]] }; if (a.show[2] < 64 || a.show[3] < 64) a.show = [0, 0, c.w, c.h]; mine().push(a); this.areaNow = a; done(); } }, l.length ? 'Add an area for this screen' : 'Add an area') : null, own && p.bars ? h('button', { onclick: () => { delete p.area; done(); } }, 'Use what was found') : null))];
+  }
+  /* slowdown ----------------------------------------------------------------- */
+  // Everywhere else in the Studio the game runs as it does on the console.
+  cpuPart() {
+    const { p, e, pacing } = this, r = p.pace, set = v => { if (v > 1) p.cpu = v; else delete p.cpu; if (e.trial !== 1) e.trial = v; this.changed(true); }, x = v => (+v).toFixed(1) + 'x';
+    const said = !r ? 'When a lot goes on, some games get slower than they should be. A faster processor can prevent that in your remaster. Classic stays as it was.' : !r.seen ? 'There was too little to see in what was played so far. Explore or play a bit more and look again.' : !r.slow ? `Looked at ${r.seen} moments, and a faster processor makes no difference to any of them. Leave this as it is.`
+      : r.always ? `A faster processor makes nearly everything in this game faster, not only the busy moments. It may well get too fast to play, so try it out before you choose.` : `The game slows down in ${r.slow} of the ${r.seen} moments that were looked at. ${x(r.speed)} solves that. Those moments then go up to ${Math.round((r.gain - 1) * 100)}% faster than on the console, so they get harder too.`;
+    return [h('h3', {}, 'Slowdown'), h('p', { class: 'fine' }, said), pacing ? h('div', { class: 'meter' }, h('i', { id: 'pace-bar', style: `width:${(pacing.at || 0) * 100}%` })) : null, pacing ? h('p', { class: 'fine' }, 'Playing busy moments again at other speeds. This takes a minute or so, and you can go on in the meantime.') : null,
+      h('div', { class: 'row' }, pacing ? null : h('button', { onclick: guard(() => this.findPace()) }, r ? 'Look again' : 'Does this game slow down?'), r?.slow && !r.always && p.cpu !== r.speed ? h('button', { class: 'main', onclick: () => set(r.speed) }, `Use ${x(r.speed)}`) : null),
+      h('label', { class: 'field' }, h('span', {}, 'Speed of the processor: ', h('b', { id: 'cpu-now' }, p.cpu ? x(p.cpu) : 'as it was')), h('input', { type: 'range', id: 'cpu', min: 0, max: SPEEDS.length - 1, value: SPEEDS.indexOf(p.cpu || 1), oninput: q => { this.root.querySelector('#cpu-now').textContent = +q.target.value ? x(SPEEDS[q.target.value]) : 'as it was'; }, onchange: q => set(SPEEDS[q.target.value]) })),
+      p.cpu ? h('label', { class: 'chips' }, h('span', {}, h('input', { type: 'checkbox', id: 'cpu-try', checked: e.trial > 1, onchange: q => { e.trial = q.target.checked ? p.cpu : 1; } }), ' Play at this speed now, to try it out in HD')) : null];
+  }
   packPanel() {
     if (this.p.known && this.p.meta.part === undefined) this.p.meta.part = this.p.known.share; const p = this.p, m = p.meta, n = P.coverage(p), text = (k, l, a = {}) => h('label', { class: 'field' }, h('span', {}, l), h(a.area ? 'textarea' : 'input', { type: 'text', value: m[k], ...a, oninput: e => { m[k] = e.target.value.trim(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 800); } }));
     return [h('h2', {}, 'Finish'), h('div', { class: 'meter' }, h('i', { style: `width:${n}%` })), h('p', {}, `${n}% of what was found has new art. You can share it at any point; the rest stays original.`),
       h('label', { class: 'field' }, h('span', {}, 'How much of the game was found, in %?'), h('input', { type: 'number', min: 1, max: 100, value: m.part ?? 100, onchange: e => { delete m.asBefore; m.part = Math.max(1, Math.min(100, Math.round(+e.target.value) || 100)); this.changed(); } }), h('span', { class: 'fine' }, `A rough guess is fine. Players will see this remaster as ${P.finished(p)}% finished.`)),
       text('name', 'Name of your remaster', { placeholder: 'e.g. Candlelight edition' }), h('div', { class: 'pair' }, text('author', 'Your name'), text('version', 'Version')),
       h('div', { class: 'pair' }, h('label', { class: 'field' }, h('span', {}, 'Style'), h('select', { onchange: e => { m.style = e.target.value; this.changed(); } }, ['Faithful', 'Hand-painted', 'Modern', 'Cartoon', 'Music only', 'Other'].map(s => h('option', { selected: m.style === s }, s)))), text('licence', 'Licence of your art')),
-      text('credits', 'Credits', { area: true, placeholder: 'Who made what, and which tools you used' }),
+      text('credits', 'Credits', { area: true, placeholder: 'Who made what, and which tools you used' }), ...this.areaPart(), ...this.cpuPart(),
       h('div', { class: 'row' }, h('button', { class: 'main', onclick: guard(async () => { if (!m.name || !m.author) throw new Error('Give your remaster a name and add your own name first.'); const o = this.other(); if (o && confirm(`${o.name} is on, but its art is not in your project. Put it in first?\n\nOK: your file will be the complete remaster, with your changes.\nCancel: your file will only hold what you made yourself (${P.contents(p)}).`)) await this.takeOver(o);
-        toast('Putting the file together...'); const r = await this.still(() => P.savePack(p)); download(r.name, r.bytes); toast(`Saved, with ${P.contents(p)}. Anyone with the same game can open this file.`); }) }, 'Save remaster')),
+        toast('Putting the file together...'); if (this.measuring) await this.measuring; const r = await this.still(() => P.savePack(p)); download(r.name, r.bytes); toast(`Saved, with ${P.contents(p)}. Anyone with the same game can open this file.`); }) }, 'Save remaster')),
       h('p', { class: 'fine' }, `The file will hold ${P.contents(p)}.${p.base ? ' If the remaster is on GitHub already, replace its whole folder with what is in the zip, not only pack.json.' : ''}`),
       p.segs.length ? [h('h3', {}, 'Help others with this game'), ...this.starterPart()] : null,
       h('h3', {}, 'Keep your work safe'), h('p', { class: 'fine' }, 'The project saves itself in this browser. Clearing your browser data removes it, so keep a project file too. It contains original artwork and a saved game, so don\'t share it.'),

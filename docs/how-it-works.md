@@ -23,13 +23,27 @@ Backgrounds are too large to keep all of them in graphics memory, and loading on
 - `compositor.js` cuts backgrounds into squares of 341 pixels, 36 to a page of 2048 x 2048. A page takes 16 MB. Computers use up to 16 pages for backgrounds, phones 6.
 - When a background is still late, the original shows and the art blends in over 9 frames.
 
+## Display area
+
+Some games leave part of the screen empty. In Xenon 2 that is 24 lines below the levels, and 12 lines above and below on other screens. `app/area.js` counts the empty borders over many pictures (`Borders`): a real bar is always just as high, while a dark corner of a level is not. The Studio does this while it replays the official sheets, or in the background for a project that has recordings already. The result goes into the remaster as [`area`](pack-format.md#area). In the player, `Area` checks every picture. It moves to another area after 3 frames, and leaves the whole picture after 12.
+
+## Slowdown
+
+When a lot goes on, some games need more time than there is between two moves, and slow down. A remaster can ask for a faster main processor ([`cpu`](pack-format.md)). The core has this built in (`M68K_OVERCLOCK_SHIFT` in `core/build.sh`): every instruction takes less time, while the picture, the sound and the other processor keep theirs. At speed 1 it is the same emulator, to the byte.
+
+- **In the player.** `Engine.speed` decides, and the worker gets it with every frame: `cpu` of the first remaster in HD and Compare, 1 in Classic. A reset or a saved game doesn't change it.
+- **In recordings.** A piece that was played at another speed says so (`clock`), and is replayed at that speed, also in starters. Exploring by itself always happens at speed 1, and so does playing in the Studio, unless somebody tries out a speed under Finish.
+- **Finding the speed.** `app/studio/pace.js` plays about 160 moments of the recordings again, 90 frames each, at speed 1 and 2, and counts how often sprites move. Where they move more often at 2, the processor was holding the game back. For those it tries every speed, and suggests the lowest one that brings 95% of the gain. A game that gets faster nearly everywhere may have no pace of its own, and then there is only a warning.
+- **The catch.** A slow moment on the console is also an easier one. Without the slowdown it is as fast as the rest of the game.
+
 ## Smooth motion
 
 Many games move things every second or third frame only. Xenon 2 does it every third: a bullet stands still for three frames and then jumps 9 pixels. In HD such things glide (`app/motion.js`).
 
 - **Looking ahead.** Once a frame is on its way to the page, the worker copies the machine (`mark`), plays 6 frames with the buttons that are pressed now, notes where every sprite and every line of both layers goes, and puts the machine back (`recall`). Nothing of that reaches the game, its sound or the recording. It takes about 5 ms, and is done again when the next moves are no longer in sight, or when other buttons are pressed.
 - **On its way.** For each sprite and layer, `Motion` knows how long ago it moved and when and where it moves next, so it is drawn that far along. When the next frame shows it at its new place, it is already there. The controls get no delay, because the game itself isn't held back.
-- **Who is who.** Sprites are followed from frame to frame by size, place, order and the way they moved before. An object goes as one, the way most of its sprites go. Something that appears, or moves more than 32 pixels, is not smoothed. Poses change as in the original.
+- **Who is who.** Things that look the same are easily mixed up: the balls of a worm in Xenon 2 are 4 pixels apart and move 5, so each lands next to the old place of another one. So `match` lines up the whole lists of two frames: sprites keep their order, go on the way and in the rhythm they went, and rarely appear or vanish in the middle of the screen. For games that shuffle their sprites on every frame it takes the nearest ones. Something that appears, or moves more than 32 pixels, is not smoothed.
+- **Poses.** They change as in the original. When a new pose has another size or hangs at another place, the move after it tells whether the thing really turned. An object goes as one, the way most of it goes by size, and small parts that ride on something much larger, like flickering flames under a ship, go exactly along with it.
 - **Drawing.** Sprites and HD pictures are shifted, effects follow the smoothed place, and each line of a layer is read a bit further on. At the edge of the screen that repeats a line for one or two frames.
 - **Off by itself.** Games that move everything on every frame need none of this, and then it looks ahead only now and then. On a device that is too slow it switches itself off. A paused picture and Classic show everything in its exact place.
 

@@ -183,6 +183,8 @@ export const tidyEffects = p => { if (p.effects?.some(f => !f.keys)) p.effects =
 export const keyedEffects = (p, list) => list.map(({ object, ...f }) => ({ ...f, keys: [].concat(object).map(partOf).filter(Boolean).flatMap(q => (p.objects.find(o => o.id === q.id)?.frames || []).slice(q.from - 1, q.to).map(e => e.key)) }));
 
 // sheets: gather an object's pictures on one sheet (for saving); otherwise keep them apart (for quick previews)
+// The parts of the screen that the game uses: what the author set, or else what was found. Null: all of it.
+export const displayArea = p => p.area === false ? null : (p.area?.length ? p.area : p.area ? null : p.bars?.length ? p.bars : null);
 export const packId = p => slug([p.rom.title, p.meta.name, p.meta.author].filter(Boolean).join(' '));
 export async function buildPack(p, { sheets = false } = {}) {
   const S = p.scale, files = {}, m = p.meta, fx = effectList(p), alive = new Set(fx.flatMap(f => f.object.map(t => t.split(' ')[0])));
@@ -198,7 +200,7 @@ export async function buildPack(p, { sheets = false } = {}) {
   for (const s of storyOrder(p)) { if (!s.image) continue; const [b, x] = sheets ? await packedBlob(s.image) : [s.image, 'png'], n = `img/${s.id}.${x}`, e = { id: s.id, name: s.name, plane: s.plane, w: s.w, h: s.h, tiles: s.tiles, map: s.map, colors: s.colors, image: n }, k = sceneScale(s, S); if (k !== S) e.scale = k; if (s.when) e.when = s.when; files[n] = b; json.scenes.push(e); }
   const t = p.tiles.filter(t => t.blob);
   if (t.length) { const L = tileLayout(t.length, S), refs = [], list = []; t.forEach((x, i) => { const c = [...Array(16)].map((_, k) => { if (!k || !x.px.includes(k)) return null; const o = (x.pal * 16 + k) * 3; return [0, 1, 2].map(j => x.palette[o + j].toString(16).padStart(2, '0')).join(''); }), key = c.join(); let r = refs.findIndex(q => q.join() === key); if (r < 0) r = refs.push(c) - 1; list.push([x.h, ...L.at(i), r]); }); const [b, x] = await (sheets ? packed : async c => [await toBlob(c), 'png'])(await tileSheet(t, S)); files['img/tiles.' + x] = b; json.tiles = { image: 'img/tiles.' + x, colors: refs, list }; }
-  if (fx.length) json.effects = fx;
+  if (fx.length) json.effects = fx; const area = displayArea(p); if (area) json.area = area; if (p.cpu) json.cpu = p.cpu;
   p.music.forEach((x, i) => { if (!x.blob || !x.when) return; const n = `music/${i + 1}-${slug(x.name)}.${x.ext}`; files[n] = x.blob; json.music.push({ name: x.name, file: n, when: x.when, mute: x.mute, volume: x.volume, loop: x.loop !== false }); });
   return { json, files, file: async n => files[n] };
 }
@@ -281,7 +283,7 @@ export async function addRemaster(p, pack) {
   p.effects = [...(q.effects || []).map(f => ({ ...f, keys: f.keys.filter(k => !own.has(k)) })).filter(f => f.keys.length), ...(p.effects || [])]; for (const m of q.music) if (!p.music.some(x => x.name === m.name)) p.music.push(m);
   if (p.removed) { const back = new Set(q.objects.flatMap(o => o.frames.map(f => f.key))); p.removed = p.removed.filter(k => !back.has(k)); }
   const m = p.meta; p.meta = { ...q.meta, name: m.name || q.meta.name, author: m.author || q.meta.author, credits: m.credits || q.meta.credits, version: next(q.meta.version, m.version) }; if (m.part !== undefined || p.known) { p.meta.part = m.part; delete p.meta.asBefore; }
-  p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
+  if (p.area === undefined && q.area) p.area = q.area; if (!p.cpu && q.cpu) p.cpu = q.cpu; p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
 }
 // A changed remaster gets a new version, so 1.0.0 becomes 1.0.1. Whatever is higher already stays.
 const next = (v, mine) => { const a = /^(\d+)\.(\d+)\.(\d+)$/.exec(v || ''), b = /^(\d+)\.(\d+)\.(\d+)$/.exec(mine || ''); if (!a) return v || mine; const up = [a[1], a[2], +a[3] + 1].map(Number); return b && (b[1] - up[0] || b[2] - up[1] || b[3] - up[2]) > 0 ? mine : up.join('.'); };
@@ -291,7 +293,7 @@ export async function fromPack(rom, pack) {
   Object.assign(p.meta, { name: j.name, author: j.author, version: j.version, licence: j.licence, style: j.style || 'Faithful', credits: j.credits || '', part: j.coverage || 100, asBefore: true }); p.base = j.id; p.baseShare = j.coverage || 0; // asBefore: the share its author gave, until the Studio knows the game
   for (const o of j.objects || []) { const frames = []; for (const f of o.frames) { const [cw, ch] = cellSize(f, S), hd = []; for (const [n, x, y, w, h] of f.hd || []) { const c = canvas(cw, ch); c.getContext('2d').drawImage(await bmp(n), x, y, w, h, (MARGIN + f.at[0]) * S, (MARGIN + f.at[1]) * S, w, h); hd.push(await toBlob(c)); } frames.push({ key: keyOf(f), size: f.size, pieces: f.pieces, colors: f.colors, ticks: f.ticks, loop: !!f.loop, count: hd.length || 1, hd: hd.length ? hd : [null], seen: 1 }); } p.objects.push({ id: o.id, name: o.name, frames, when: o.when, ...(o.id.startsWith(OWN) ? { own: true } : {}) }); }
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
-  if (j.effects) p.effects = keyedEffects(p, j.effects);
+  if (j.effects) p.effects = keyedEffects(p, j.effects); if (j.cpu) p.cpu = j.cpu; if (j.area) p.area = j.area.map(a => ({ of: [...a.of], show: [...a.show], ...(a.always ? { always: true } : {}) }));
   for (const m of j.music || []) p.music.push({ name: m.name, when: m.when, mute: m.mute || [], volume: m.volume ?? 1, loop: m.loop, ext: m.file.split('.').pop(), blob: await pack.file(m.file) });
   if (j.tiles) for (const [h, x, y, c] of j.tiles.list) { const k = canvas(8 * S, 8 * S); k.getContext('2d').drawImage(await bmp(j.tiles.image), -x, -y); const cols = j.tiles.colors[c], palette = new Uint8Array(192), px = new Uint8Array(64); cols.forEach((v, i) => { if (v) { px[i] = i; for (let q = 0; q < 3; q++) palette[i * 3 + q] = parseInt(v.slice(q * 2, q * 2 + 2), 16); } }); p.tiles.push({ h, pal: 0, px, palette, blob: await toBlob(k), weight: 1 }); }
   for (const n of [...p.objects, ...p.scenes]) p.seq = Math.max(p.seq, +(/^(?:Object|Background) (\d+)$/.exec(n.name)?.[1] || 0)); return p;

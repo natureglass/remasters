@@ -4,6 +4,7 @@ import { Compositor } from './hd/compositor.js';
 import { Matcher } from './hd/matcher.js';
 import { whenTrue, channelMask } from './hd/pack.js';
 import { Input } from './input.js';
+import { Area } from './area.js';
 
 const here = f => new URL(f, import.meta.url);
 
@@ -11,7 +12,8 @@ export class Engine extends EventTarget {
   constructor(classic, hd) {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
     this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
-    this.smooth = true; this.way = null; this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
+    this.cpu = 1; this.boost = true; this.trial = undefined; // the speed of the processor that the remaster asks for, whether the player wants that, and what the Studio sets instead
+    this.smooth = true; this.way = null; this.area = new Area(); this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
@@ -48,11 +50,13 @@ export class Engine extends EventTarget {
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
     const n = Math.min(4, Math.floor(this.acc + 1e-6)); if (n < 1) return; this.acc -= n; this.pending = this.advance(n).catch(e => { this.emit('trouble', e.message); }).finally(() => { this.pending = null; });
   }
+  // How fast the main processor runs. Classic is always the console as it was.
+  get speed() { return this.mode === 'classic' ? 1 : this.trial ?? (this.boost ? this.cpu : 1); }
   // play: button presses from a recording instead of the player's
   async advance(n = 1, play = null) {
     let next = null; if (!play && this.reel) { play = await this.reeling(n); const { rec, at } = this.reel || {}; if (rec) next = Array.from({ length: 6 }, (_, i) => [rec.pads[(at + i) * 2] || 0, rec.pads[(at + i) * 2 + 1] || 0]); } const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
-    const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next }, back ? [back] : []);
+    const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next, speed: this.speed }, back ? [back] : []);
     if (slow && smooth) { this.smooth = false; this.emit('jumpy'); } this.way = smooth && this.running ? way : null;
     if (this.running && !this.reel) this.out.port.postMessage(audio, [audio.buffer]);
     this.show(cap, ram);
@@ -65,7 +69,8 @@ export class Engine extends EventTarget {
   show(buf, ram, again) {
     if (!again) this.back = this.cap; this.cap = buf; this.ram = ram ?? this.ram;
     const c = this.c = new Capture(buf, this.layout); if (!c.w) return;
-    if (c.w !== this.classic.width || c.h !== this.classic.height) { this.classic.width = c.w; this.classic.height = c.h; this.emit('size', { w: c.w, h: c.h }); }
+    if (c.w !== this.classic.width || c.h !== this.classic.height) { this.classic.width = c.w; this.classic.height = c.h; this.area.changed = true; }
+    if (this.area.step(c)) this.emit('size', { w: c.w, h: c.h });
     if (!this.img || this.img.width !== c.w || this.img.height !== c.h) this.img = this.cx.createImageData(c.w, c.h);
     const d = this.img.data, s = c.screen; for (let y = 0, o = 0; y < c.h; y++) for (let x = 0, i = y * 1280; x < c.w; x++, i += 4, o += 4) { d[o] = s[i + 2]; d[o + 1] = s[i + 1]; d[o + 2] = s[i]; d[o + 3] = 255; }
     this.cx.putImageData(this.img, 0, 0);
@@ -83,7 +88,7 @@ export class Engine extends EventTarget {
   async setPacks(stack, progress) {
     const was = this.running; await this.stop();
     try {
-      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.scale = this.slow ? 2 : Math.max(2, Math.min(4, ...stack.map(s => s.pack.json.scale), stack.length ? 4 : 2));
+      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.cpu = (stack[0]?.exact && stack[0].pack.json.cpu) || 1; this.area.set(stack.find(s => s.exact && s.pack.json.area)?.pack.json.area); if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.scale = this.slow ? 2 : Math.max(2, Math.min(4, ...stack.map(s => s.pack.json.scale), stack.length ? 4 : 2));
       this.music.forEach(m => { m.el.pause(); URL.revokeObjectURL(m.el.src); }); this.music = [];
       for (const { pack, exact } of stack) if (exact) for (const m of pack.json.music || []) { const el = new Audio(URL.createObjectURL(await pack.file(m.file))); el.loop = m.loop !== false; el.volume = Math.min(1, (m.volume ?? 1) * this.volume); this.music.push({ m, el, on: false }); }
     } finally { if (was) this.play(); else await this.refresh(); }

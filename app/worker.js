@@ -1,13 +1,14 @@
 // Runs the emulator away from the page so that drawing can never slow it down.
-import { createCore, pokes } from './core.js';
+import { createCore, follow } from './core.js';
 import { Motion } from './motion.js';
 
 let core, rom, region = 0, cheat = null, rate = 48000, spare = [], busy = false, slow = false;
 // Everything that is played is remembered from power-on, so that the Studio can go through it. A saved game or a
-// loaded state starts a new piece.
+// loaded state starts a new piece, and so does another speed of the processor.
 let hold = null, back = null; // for a moment to come back to
 let motion = null, later = null, script = null; // smooth motion, what to do once a frame is on its way, and the recording that is played
 let tape = null; const fresh = begin => { tape = { pieces: [{ begin, pads: [], set: [] }] }; };
+const at = speed => { const p = tape.pieces.at(-1), clock = speed === 1 ? undefined : speed; if (p.clock === clock) return; if (p.pads.length) tape.pieces.push({ begin: undefined, clock, pads: [], set: [] }); else p.clock = clock; };
 const post = (m, t) => self.postMessage(m, t || []);
 
 function take() { return core.capture(spare.pop()); }
@@ -16,15 +17,16 @@ const jobs = {
   start({ rom: r, region: g = 0 }) { cheat = null; motion.reset(); rom = r.slice(); region = g; fresh(null); return { hz: core.start(rom, rate, region) }; },
   // Goes to a moment in the game: plays from power-on, as fast as it can, up to frame 'to'.
   async jump({ rec, to }) {
-    busy = true; core.start(rom, rate, region); core.silent(1); if (rec.begin?.sram) core.setSram(rec.begin.sram); if (rec.begin?.state) core.load(rec.begin.state); const f = pokes(rec.set, core.poke); core.setCapture(0); let last = Date.now();
+    busy = true; core.start(rom, rate, region); core.silent(1); if (rec.begin?.sram) core.setSram(rec.begin.sram); if (rec.begin?.state) core.load(rec.begin.state); let f = follow(rec, core); core.setCapture(0); let last = Date.now();
     for (let i = 0; i < to; i++) { f(i); core.frame(rec.pads[i * 2], rec.pads[i * 2 + 1], 1); if (i % 200 === 0 && Date.now() - last > 60) { last = Date.now(); await new Promise(r => setTimeout(r)); } }
-    core.silent(0); motion.reset(); let i = to; cheat = () => f(i++); script = () => { const g = pokes(rec.set, core.poke); return k => g(i + k); }; tape = null; hold = () => { const snap = core.snap(), at = i; return () => { i = at; core.restore(snap); motion.reset(); }; }; busy = false;
+    core.silent(0); motion.reset(); let i = to; cheat = () => f(i++); script = () => { const g = follow(rec, core); return k => g(i + k); }; tape = null; hold = () => { const snap = core.snap(), at = i; return () => { i = at; f = follow(rec, core); core.restore(snap); motion.reset(); }; }; busy = false;
   },
   hold() { back = hold(); }, back() { back(); },
   // runs one or more frames; only the last one is captured. smooth: also say how far to draw things from their place.
-  // next: what will be pressed after this, when that is known
-  run({ pads, back, ram, replay, smooth, next }) {
-    if (back) spare.push(back); if (!replay) { if (!tape) fresh({ state: core.save() }); cheat = null; }
+  // next: what will be pressed after this, when that is known. speed: of the processor, 1 is that of the console; a
+  // recording has its own.
+  run({ pads, back, ram, replay, smooth, next, speed = 1 }) {
+    if (back) spare.push(back); if (!replay) { if (!tape) fresh({ state: core.save() }); cheat = null; core.clock(speed); at(speed); }
     const sound = []; let n = 0;
     pads.forEach(([a, b], i) => { cheat?.(); core.setCapture(i === pads.length - 1); const k = core.frame(a, b, i < pads.length - 1 ? 1 : 0); sound.push(core.audio(k)); n += k; if (!replay) tape.pieces.at(-1).pads.push((a | b << 16) >>> 0); });
     const audio = new Float32Array(n * 2); let o = 0; for (const s of sound) for (let i = 0; i < s.length; i++) audio[o++] = s[i] / 32768;

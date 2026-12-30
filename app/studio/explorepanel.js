@@ -21,7 +21,7 @@ export const Exploring = {
   },
   // goes along with what is played
   async lead() { return this.leader ??= await this.make(this.p, 1); },
-  leave() { this.e.unloop(); this.adding = null; this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; this.sorting = null; this.fetching?.w?.close(); this.fetching = null; this.failed = null; this.told = ''; },
+  leave() { this.e.unloop(); this.adding = null; this.leader?.close(); this.leader = null; this.run?.close(); this.run = null; this.sorting = null; this.fetching?.w?.close(); this.fetching = null; this.failed = null; this.measuring = null; this.pacing?.w?.close(); this.pacing = null; this.told = ''; },
   work(v) { this.sorted = v; for (const m of this.root.querySelectorAll('#work-bar, #sort-bar')) m.style.width = v * 100 + '%'; },
   // Whatever is played counts, from the moment the game started.
   collectPlay() { if (this.busy || this.run || this.pending() || !this.e.loaded) return this.reading; return this.reading ??= this.readPlay().finally(() => { this.reading = null; }); },
@@ -39,15 +39,29 @@ export const Exploring = {
       if (this.sorting) await this.sorting.catch(() => {}); if (!here()) return; this.tell('Loading the official sheets of this game, with the pictures from your own ROM. You can go on in the meantime.'); this.draw();
       const j = await this.readStarter(s), bad = checkStarter(j); if (bad.length) throw new Error(`${bad[0]}.`); if (!here()) return; const got = await this.harvest(j, job); if (!got || !here()) return;
       await new Promise(y => { const t = () => !here() || (!this.busy && !this.waiting && !this.held && !this.auto?.run && !this.pressed && !this.typing()) ? y() : setTimeout(t, 100); t(); }); if (!here()) return;
-      const key = this.sel?.f.key; this.busy = 'Putting the official sheets in place.'; this.draw(); try { await this.still(() => this.adopt(openStarter(j, got, this.rom))); } finally { this.busy = null; } if (this.p !== p) return;
+      const key = this.sel?.f.key; this.busy = 'Putting the official sheets in place.'; this.draw(); p.bars = got.areas; try { await this.still(() => this.adopt(openStarter(j, got, this.rom))); } finally { this.busy = null; } if (this.p !== p) return;
       for (const o of p.objects) for (const f of o.frames) if (f.key === key) this.sel = { o, f }; if (this.step === 'explore') this.step = 'sheets'; this.changed(true); toast(`The ${p.set.pages.length} official sheets are ready.`);
     } catch (e) { console.error(e); this.failed = s.rev; toast(`The official sheets could not be loaded (${String(e.message || e).replace(/\.$/, '')}). Try again under Explore.`, true); }
-    finally { if (this.fetching === job) { this.fetching = null; this.tell(''); this.draw(); this.sortNow(); } }
+    finally { if (this.fetching === job) { this.fetching = null; this.tell(''); this.draw(); this.sortNow(); this.findBars(); } }
   },
-  async harvest(j, job = {}) {
-    this.wasm ??= await (await fetch(new URL('../core.wasm', import.meta.url))).arrayBuffer(); const w = job.w = browserHelper(); w.listen(m => { if (m.progress !== undefined) this.work(m.progress); });
-    try { await w.call('open', { wasm: this.wasm, rom: this.rom, region: 0 }); return await w.call('harvest', { recs: recordings(j), want: wanted(j) }); } finally { w.close(); }
+  // Finds out by itself which part of the screen the game uses, from what was recorded.
+  findBars() {
+    const p = this.p; if (!this.on || !p || p.bars || !p.segs?.length || this.measuring || this.fetching || this.pending() || this.busy || this.waiting || this.run) return; const job = this.measuring = (async () => {
+      const l = await this.away(w => w.call('borders', { recs: this.recs() })); if (this.p !== p || !l) return; await new Promise(y => { const t = () => this.p !== p || (!this.busy && !this.waiting && !this.held && !this.pressed && !this.typing()) ? y() : setTimeout(t, 100); t(); }); if (this.p === p) { p.bars = l; this.changed(l.length > 0 && p.area === undefined); }
+    })().catch(e => console.error(e)).finally(() => { if (this.measuring === job) { this.measuring = null; if (this.step === 'pack') this.changed(); } });
   },
+  recs() { return this.p.segs.map(s => ({ from: s.from ?? -1, pads: s.pads, set: s.set || [], begin: s.begin, clock: s.clock })); },
+  // Finds out whether the game slows down when a lot goes on, and which speed of the processor helps.
+  async findPace() {
+    const p = this.p; if (this.pacing) return; if (!p.segs?.length) throw new Error('Explore the game or play it first, so there is something to look at.'); const job = this.pacing = { show: v => { job.at = v; const m = this.root.querySelector('#pace-bar'); if (m) m.style.width = v * 100 + '%'; } }; this.draw();
+    try { const r = await this.away(w => w.call('pace', { recs: this.recs() }), job); if (this.p === p && r) { p.pace = r; this.save(); } } finally { if (this.pacing === job) { this.pacing = null; this.draw(); } }
+  },
+  // a helper for one job
+  async away(f, job = {}) {
+    this.wasm ??= await (await fetch(new URL('../core.wasm', import.meta.url))).arrayBuffer(); const w = job.w = browserHelper(); w.listen(m => { if (m.progress !== undefined && job.show) typeof job.show === 'function' ? job.show(m.progress) : this.work(m.progress); });
+    try { await w.call('open', { wasm: this.wasm, rom: this.rom, region: 0 }); return await f(w); } finally { w.close(); }
+  },
+  harvest(j, job = {}) { job.show = true; return this.away(w => w.call('harvest', { recs: recordings(j), want: wanted(j) }), job); },
   // Rounds add to the set as long as the set comes from rounds. After that, exploring only gives extra sheets.
   fixed() { const { set } = this.p; return !set || (set.kind === 'rounds' && set.engine === ROUNDS); },
   // mine: go on from what was played, instead of doing the next round
@@ -97,7 +111,7 @@ export const Exploring = {
     if (this.p.set?.kind === 'starter' && this.p.set.pages.length > j.sheets.length && confirm('This starter is older than the one you have. Keep yours?')) return;
     await this.e.stop(); await this.settle(); this.step = 'explore'; this.busy = 'Replaying the game to collect its pictures from your ROM. This happens once.'; this.draw();
     try {
-      const p = this.p, had = p.pages?.filter(g => !g.spare).length, got = await this.harvest(j); this.failed = null; await this.adopt(openStarter(j, got, this.rom)); this.step = 'sheets'; this.changed(true); const all = p.pages.filter(g => !g.spare).length;
+      const p = this.p, had = p.pages?.filter(g => !g.spare).length, got = await this.harvest(j); this.failed = null; p.bars = got.areas; await this.adopt(openStarter(j, got, this.rom)); this.step = 'sheets'; this.changed(true); const all = p.pages.filter(g => !g.spare).length;
       toast(!had ? `Ready: ${all} sheets to paint.` : `You now have the ${p.set.pages.length} official sheets${all > p.set.pages.length ? ` and ${all - p.set.pages.length} extra ones of your own` : ''}. Your painted art is still in place.`);
     } finally { this.busy = null; this.draw(); }
   },

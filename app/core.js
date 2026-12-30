@@ -9,6 +9,12 @@ export function pokes(set, poke) {
   const all = [...(set || [])].sort((a, b) => a[0] - b[0]); let live = [], n = 0;
   return i => { while (n < all.length && all[n][0] <= i) live.push(all[n++]); if (live.length) { live = live.filter(s => s[1] > i); for (const s of live) poke(s[2], s[3]); } };
 }
+// Does to the console what a recording says, besides the buttons: memory changes, and how fast the processor runs
+// (clock: [first frame, speed]). Call it before every frame.
+export function follow(rec, core) {
+  const set = pokes(rec.set, core.poke), all = rec.clock || []; let n = 0;
+  return i => { for (; n < all.length && all[n][0] <= i; n++) core.clock(all[n][1]); set(i); };
+}
 const INITIAL = 100663296; // --initial-memory in core/build.sh
 const PAGE = 1024; // in steps of four bytes
 const differs = (a, p, b, q) => { for (let i = 0; i < PAGE; i++) if (a[p + i] !== b[q + i]) return true; return false; };
@@ -59,6 +65,8 @@ export async function createCore(wasm) {
     // sets one byte of work RAM, for recordings that use a cheat
     poke(a, v) { mem()[x.rm_ram() + (a ^ 1)] = v; },
     byte(a) { return mem()[x.rm_ram() + (a ^ 1)]; },
+    // How fast the main processor runs: 1 is the console, 1.5 is half as fast again. Start sets it back to 1.
+    clock(speed = 1) { x.rm_clock(Math.round(65536 / speed)); },
     // No sound, for running fast. The game itself can't tell the difference.
     silent(v) { x.rm_silent(v ? 1 : 0); },
     mute(m) { mask = m; x.rm_mute(m); },

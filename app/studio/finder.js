@@ -57,7 +57,7 @@ export class Finder extends EventTarget {
   // Everything worth keeping, as pieces that refer to each other by number.
   pieces() {
     const list = this.segs.map(s => ({ ...s })), at = new Map(list.map((s, i) => ['s' + i, i]));
-    for (const n of this.nodes.values()) { const from = n.parent === 'root' || n.begin && !this.nodes.has(n.parent) && !at.has(n.parent) ? -1 : at.get(n.parent); if (from === undefined) continue; const pads = new Uint16Array(n.pads.length * 2); n.pads.forEach((v, i) => { pads[i * 2] = v; pads[i * 2 + 1] = v >>> 16; }); at.set(n.id, list.push({ from, pads, set: n.set, level: n.level, good: n.good, node: n, ...(n.firsts ? { firsts: n.firsts } : {}), ...(from < 0 && n.begin ? { begin: n.begin } : {}) }) - 1); }
+    for (const n of this.nodes.values()) { const from = n.parent === 'root' || n.begin && !this.nodes.has(n.parent) && !at.has(n.parent) ? -1 : at.get(n.parent); if (from === undefined) continue; const pads = new Uint16Array(n.pads.length * 2); n.pads.forEach((v, i) => { pads[i * 2] = v; pads[i * 2 + 1] = v >>> 16; }); at.set(n.id, list.push({ from, pads, set: n.set, ...(n.clock ? { clock: n.clock } : {}), level: n.level, good: n.good, node: n, ...(n.firsts ? { firsts: n.firsts } : {}), ...(from < 0 && n.begin ? { begin: n.begin } : {}) }) - 1); }
     return prune(list, s => s.good);
   }
   // Sorts out what is in the new pieces. scenes: the maps that are known already

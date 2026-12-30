@@ -18,7 +18,20 @@ A pack only changes what you see and hear. It can't contain scripts, and it neve
 
 - **scale**: how many HD pixels stand for one game pixel, 1 to 8.
 - **roms**: the versions it was made for. The hash is taken after bringing the dump to one layout (no header, not interleaved, not byte-swapped). On another revision the art still works, but rules that read memory are off.
+- **area** (optional): the parts of the screen that the game uses, up to 8. See [below](#area).
+- **cpu** (optional): how fast the main processor of the console runs in HD and Compare, from 1.1 to 2 in steps of 0.1. For games that slow down when a lot goes on. Without it, or with Less slowdown switched off by the player, the game runs as on the console. Classic always does. Only on the exact ROMs in `roms`, and only when this remaster is the first one that is on. See [how it works](how-it-works.md#slowdown).
 - Files live in `img/` (PNG or WebP) and `music/` (OGG, MP3, M4A or WAV).
+
+## area
+
+```json
+"area": [
+  { "of": [320, 224], "show": [0, 0, 320, 200] },
+  { "of": [320, 224], "show": [0, 12, 320, 200] }
+]
+```
+
+For games that leave part of the screen empty. **of** is the size of the picture that this is about, and **show** the part that is used: x, y, width and height, in game pixels. The player takes the area whose outside is empty (one colour). When the game draws outside of all of them, the whole picture is shown, fitted into the same frame. With `"always": true` an area also stays then, for games that leave rubbish at an edge. The pixels keep their shape, so a lower area gives a wider screen. It counts for Classic and Compare as well while the remaster is on, and only for the exact ROMs in `roms`.
 
 ## objects
 
