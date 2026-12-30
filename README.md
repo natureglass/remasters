@@ -8,6 +8,7 @@ Play your own Mega Drive (Genesis) games in the browser and switch between the o
 
 - **Your ROMs stay with you.** They are read on your device and never uploaded.
 - **Remasters are data only:** pictures, music and a JSON file. No scripts, no original graphics.
+- **Good in every game.** What nobody painted yet is drawn with clean lines instead of blocks, and moves smoothly. Classic stays exactly as it was.
 - **Several remasters per game.** Pick one, or stack them so one fills the gaps of another.
 - **Effects.** Explosions, trails, flames and glows made of particles, tied to the game's own sprites. You set them up in the Studio with sliders, while the game repeats the moment. They work without any painted art.
 - **Made for phones too.** A dark player with a controller on the screen, after the original pad: eight directions, A B C and Start, with X Y Z for games that use them. The Studio needs a computer.

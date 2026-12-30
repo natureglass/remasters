@@ -13,7 +13,7 @@ export class Engine extends EventTarget {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
     this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
     this.cpu = 1; this.boost = true; this.trial = undefined; // the speed of the processor that the remaster asks for, whether the player wants that, and what the Studio sets instead
-    this.smooth = true; this.way = null; this.area = new Area(); this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
+    this.smooth = true; this.soft = true; this.way = null; this.area = new Area(); this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
@@ -43,8 +43,8 @@ export class Engine extends EventTarget {
     const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 1 / this.hz; this.last = t;
     this.dts.push(dt); if (this.dts.length > 40) this.dts.shift();
     // too slow for full HD: draw at half the detail rather than stutter
-    // Still too slow after that: do without smooth motion too.
-    if (this.mode !== 'classic' && (this.scale > 2 || this.smooth) && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.lag = 0; if (this.scale > 2) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } else { this.smooth = false; this.emit('jumpy'); } } } else this.lag = 0;
+    // Still too slow after that: do without smooth motion too. With painted art, that art matters more than smooth pixels.
+    if (this.mode !== 'classic' && (this.scale > 2 || this.soft || this.smooth) && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.lag = 0; if (this.soft && (this.stack.length || this.scale <= 2)) { this.soft = false; this.emit('blocky'); } else if (this.scale > 2) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } else { this.smooth = false; this.emit('jumpy'); } } } else this.lag = 0;
     if (this.pending) { this.acc += dt * this.hz; this.acc = Math.min(this.acc, 3); return; }
     const mid = [...this.dts].sort((a, b) => a - b)[this.dts.length >> 1]; // on a matching display, one frame per refresh
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
@@ -78,7 +78,7 @@ export class Engine extends EventTarget {
     // (see core/capture.h); then it steps aside and the original shows through.
     const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram, this.way) : null;
     if (this.list && this.comp.follow(this.list.planes, c, c.frame % 30 ? null : this.matcher.memory(c))) this.emit('stage');
-    const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way });
+    const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way, soft: this.soft });
     if (this.hdCanvas.hidden === showHd) this.hdCanvas.hidden = !showHd;
     this.rules(); this.emit('frame', c);
   }
@@ -88,11 +88,13 @@ export class Engine extends EventTarget {
   async setPacks(stack, progress) {
     const was = this.running; await this.stop();
     try {
-      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.cpu = (stack[0]?.exact && stack[0].pack.json.cpu) || 1; this.area.set(stack.find(s => s.exact && s.pack.json.area)?.pack.json.area); if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.scale = this.slow ? 2 : Math.max(2, Math.min(4, ...stack.map(s => s.pack.json.scale), stack.length ? 4 : 2));
+      const ready = await this.comp.loadPacks(stack, progress); this.matcher.setPacks(ready); this.stack = stack; this.cpu = (stack[0]?.exact && stack[0].pack.json.cpu) || 1; this.area.set(stack.find(s => s.exact && s.pack.json.area)?.pack.json.area); if (this.cap && stack.length) { this.show(this.cap, this.ram, true); await this.comp.settle(); } this.fit();
       this.music.forEach(m => { m.el.pause(); URL.revokeObjectURL(m.el.src); }); this.music = [];
       for (const { pack, exact } of stack) if (exact) for (const m of pack.json.music || []) { const el = new Audio(URL.createObjectURL(await pack.file(m.file))); el.loop = m.loop !== false; el.volume = Math.min(1, (m.volume ?? 1) * this.volume); this.music.push({ m, el, on: false }); }
     } finally { if (was) this.play(); else await this.refresh(); }
   }
+  // how many pixels of the screen one of the game takes
+  fit() { const l = this.stack.map(s => s.pack.json.scale); this.scale = this.slow ? 2 : Math.max(this.soft ? 3 : 2, Math.min(4, ...l, l.length || this.soft ? 4 : 2)); }
   rules() {
     let mask = 0, taken = false;
     for (const t of this.music) {

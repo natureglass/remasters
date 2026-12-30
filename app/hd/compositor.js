@@ -42,17 +42,48 @@ vec4 tinted(vec4 c, uint row, uint cr) {
   return vec4(clamp(c.rgb * g.rgb + o.rgb * c.a, 0.0, c.a), c.a);
 }`;
 
+// Smooth pixels: what isn't painted yet is enlarged with clean lines instead of blocks. n: the 5 by 5 pixels around this
+// spot, the corners unused. t: the place inside the middle one. A corner of a pixel takes the colour next to it where a
+// line runs across it: at 45 degrees, or flatter or steeper when the pixels further on say so. Colours that are nearly
+// the same flow into each other.
+const SMOOTH = `
+uniform float uSoft; // 0: off, or how many screen pixels one of the game takes
+vec4 hue(vec4 c) { return vec4(dot(c.rgb, vec3(0.299, 0.587, 0.114)) * 3.0, dot(c.rgb, vec3(-0.169, -0.331, 0.5)) * 0.9, dot(c.rgb, vec3(0.5, -0.419, -0.081)) * 0.9, c.a * 3.0); }
+float apart(vec4 a, vec4 b) { vec4 d = abs(a - b); return d.x + d.y + d.z + d.w; }
+vec4 redraw(vec4 n[25], vec2 t) {
+  vec4 h[25]; for (int i = 0; i < 25; i++) h[i] = hue(n[i]); vec4 E = n[12], hE = h[12], c = E;
+  { // soft: towards the nearest neighbours, as far as they look alike
+    vec2 g = t - 0.5; ivec2 s = ivec2(g.x < 0.0 ? -1 : 1, g.y < 0.0 ? -1 : 1); vec2 w = abs(g); w = w * w * (3.0 - 2.0 * w) * 1.0; int ix = 12 + s.x, iy = 12 + s.y * 5, id = iy + s.x;
+    float kx = 1.0 - smoothstep(0.16, 0.6, apart(hE, h[ix])), ky = 1.0 - smoothstep(0.16, 0.6, apart(hE, h[iy])), kd = min(1.0 - smoothstep(0.16, 0.6, apart(hE, h[id])), max(kx, ky));
+    vec4 X = mix(E, n[ix], kx), Y = mix(E, n[iy], ky), D = mix(E, n[id], kd); c = mix(mix(E, X, w.x), mix(Y, D, w.x), w.y);
+  }
+  float aa = 0.55 / uSoft;
+  for (int k = 0; k < 4; k++) {
+    int sx = (k & 1) == 0 ? 1 : -1, sy = k < 2 ? 5 : -5; vec2 q = vec2(sx > 0 ? t.x : 1.0 - t.x, sy > 0 ? t.y : 1.0 - t.y); if (q.x + q.y < 0.9) continue;
+    int iF = 12 + sx, iH = 12 + sy; vec4 F = h[iF], H = h[iH]; float eF = apart(hE, F), eH = apart(hE, H); if (eF < 0.02 || eH < 0.02) continue;
+    vec4 B = h[12 - sy], D = h[12 - sx], C = h[iF - sy], G = h[iH - sx], I = h[iH + sx], F4 = h[iF + sx], H5 = h[iH + sy], I4 = h[iH + sx + sx], I5 = h[iH + sy + sx];
+    float red = apart(hE, C) + apart(hE, G) + apart(I, H5) + apart(I, F4) + 4.0 * apart(H, F), blue = apart(H, D) + apart(H, I5) + apart(F, I4) + apart(F, B) + 4.0 * apart(hE, I); if (red >= blue) continue;
+    const float S = 0.12; bool go = (apart(F, B) > S && apart(F, C) > S) || (apart(H, D) > S && apart(H, G) > S) || (apart(hE, I) < S && ((apart(F, F4) > S && apart(F, I4) > S) || (apart(H, H5) > S && apart(H, I5) > S))) || apart(hE, G) < S || apart(hE, C) < S; if (!go) continue;
+    float fg = apart(F, G), hc = apart(H, C), v = smoothstep(-aa, aa, (q.x + q.y - 1.5) * 0.7071);
+    if (2.0 * fg <= hc && apart(hE, G) > S && apart(D, G) > S) v = max(v, smoothstep(-aa, aa, (q.y + 0.5 * q.x - 1.0) * 0.8944));
+    if (fg >= 2.0 * hc && apart(hE, C) > S && apart(B, C) > S) v = max(v, smoothstep(-aa, aa, (q.x + 0.5 * q.y - 1.0) * 0.8944));
+    c = mix(c, eF <= eH ? n[iF] : n[iH], v);
+  }
+  return c;
+}`;
+
 const SPRITE_VS = `
 precision highp float; precision highp int;
 in vec3 position; in vec4 aRect; in uvec4 aA; in uvec4 aB; in vec4 aC; in vec4 aD;
-uniform vec2 uSize;
-flat out uvec4 vA; flat out uvec4 vB; flat out vec4 vC; out vec2 vL; out float vY; flat out vec2 vWH;
+uniform vec2 uSize; uniform float uSoft; uniform bool uFlat;
+flat out uvec4 vA; flat out uvec4 vB; flat out vec4 vC; out vec2 vL; out float vY; out float vX; flat out vec2 vWH;
 void main() {
   vec2 p = position.xy + 0.5; p.y = 1.0 - p.y;
   vL = p * aRect.zw; vWH = aRect.zw; vec2 s = aRect.xy + vL;
   if (aA.x == 2u) { vec2 d = (p - 0.5) * aRect.zw; float a = aC.y, c = cos(a), n = sin(a); s = aRect.xy + aRect.zw * 0.5 + vec2(d.x * c - d.y * n, d.x * n + d.y * c); } // a particle, which may be turned
-  vY = s.y; vA = aA; vB = aB; vC = aC;
-  s += aD.xy; // smooth motion: drawn on its way, but with the lines of its own place
+  if (aA.x == 0u && uSoft > 0.0) { vec2 g = (p * 2.0 - 1.0); s += g; vL += g; } // a line can bulge out a bit
+  vY = s.y; vX = s.x; vA = aA; vB = aB; vC = aC;
+  if (!uFlat) s += aD.xy; // smooth motion: drawn on its way, but with the lines of its own place
   gl_Position = vec4(s.x / uSize.x * 2.0 - 1.0, 1.0 - s.y / uSize.y * 2.0, 0.0, 1.0);
 }`;
 // Particles: vA = kind order shape seed, vB = hot, middle and cool colour, vC = age turn priority strength
@@ -90,11 +121,28 @@ vec4 particle(uint shape, vec2 u, float t, float k, float seed, uvec4 B) {
   }
   float g = max(0.0, 1.0 - r), s = max(0.0, 1.0 - abs(u.x) * 14.0 * (0.3 + r)) + max(0.0, 1.0 - abs(u.y) * 14.0 * (0.3 + r)); return light(rgb(B.x), (g * g * 1.6 + s * g * 0.8) * k);
 }`;
-const SPRITE_FS = COMMON + FX + `
+const SPRITE_FS = COMMON + FX + SMOOTH + `
+uniform bool uFlat; uniform sampler2D tFlat; in float vX;
 flat in uvec4 vA; flat in uvec4 vB; flat in vec4 vC; in vec2 vL; in float vY; flat in vec2 vWH;
 layout(location = 0) out vec4 oColor; layout(location = 1) out vec4 oInfo;
+uint own(ivec2 p, int y) { // the colour number of a sprite at one of its pixels, 0 for nothing
+  ivec2 wh = ivec2(int(vA.z >> 2) + 1, int(vA.z & 3u) + 1); if (p.x < 0 || p.y < 0 || p.x >= wh.x * 8 || p.y >= wh.y * 8 || y < 0 || y >= int(uSize.y)) return 0u;
+  if (p.x >= int(texelFetch(tVis, ivec2(int(vA.w), y), 0).r) * 8) return 0u; if ((vA.y & 0x800u) != 0u) p.x = wh.x * 8 - 1 - p.x; if ((vA.y & 0x1000u) != 0u) p.y = wh.y * 8 - 1 - p.y;
+  return pix(lineA(y).y, (vA.y + uint((p.x >> 3) * wh.y + (p.y >> 3))) & 0x7ffu, p.x & 7, p.y & 7);
+}
+vec4 near(ivec2 p, ivec2 at) { uint c = own(p, at.y); if (c != 0u) return vec4(cram(((vA.y >> 9) & 48u) | c, lineA(at.y).z), 1.0); ivec2 wh = ivec2(int(vA.z >> 2) + 1, int(vA.z & 3u) + 1) * 8; if (p.x >= 0 && p.y >= 0 && p.x < wh.x && p.y < wh.y) return vec4(0.0); return at.x < 0 || at.y < 0 || at.x >= int(uSize.x) || at.y >= int(uSize.y) ? vec4(0.0) : texelFetch(tFlat, ivec2(at.x, int(uSize.y) - 1 - at.y), 0); } // next to it: the other sprites of the same thing
 void main() {
-  int y = int(floor(vY)); if (vA.x == 1u) y = clamp(y, 0, int(uSize.y) - 1); if (y < 0 || y >= int(uSize.y)) discard;
+  if (uFlat && vA.x != 0u) discard;
+  int y = int(floor(vY)); if (vA.x == 0u && uSoft > 0.0 && !uFlat) {
+    ivec2 p = ivec2(floor(vL)), at = ivec2(int(floor(vX)), y); uint c = own(p, y), i = ((vA.y >> 9) & 48u) | c; bool ste = y >= 0 && y < int(uSize.y) && (lineA(y).x & 2u) != 0u;
+    if (!(ste && c != 0u && (i >= 62u || i == 14u || i == 30u || i == 46u))) {
+      vec4 n[25]; n[12] = near(p, at); ivec2 wh = ivec2(int(vA.z >> 2) + 1, int(vA.z & 3u) + 1) * 8; if (c == 0u && n[12].a > 0.0) discard; bool same = true;
+      for (int k = 0; k < 9; k++) { int q = (k / 3 + 1) * 5 + k % 3 + 1; if (q != 12) { ivec2 d = ivec2(k % 3 - 1, k / 3 - 1); n[q] = near(p + d, at + d); if (n[q] != n[12]) same = false; } }
+      vec4 o = n[12]; if (!same) { for (int k = 0; k < 25; k++) { int a = k % 5 - 2, b = k / 5 - 2; if (max(abs(a), abs(b)) == 2) n[k] = abs(a) + abs(b) == 4 ? n[12] : near(p + ivec2(a, b), at + ivec2(a, b)); } o = redraw(n, fract(vL)); }
+      if (o.a < 0.004) discard; oColor = o; oInfo = vec4(float(vA.y >> 15), 0.0, 0.0, 1.0) * o.a; return;
+    }
+  }
+  if (vA.x == 1u) y = clamp(y, 0, int(uSize.y) - 1); if (y < 0 || y >= int(uSize.y)) discard;
   uvec4 L = lineA(y);
   if (vA.x == 0u) { // original sprite: vA = kind attr size row-in-tVis
     ivec2 p = ivec2(floor(vL)), wh = ivec2(int(vA.z >> 2) + 1, int(vA.z & 3u) + 1);
@@ -121,7 +169,22 @@ void main() {
   }
 }`;
 const SCREEN_VS = `in vec3 position; out vec2 vP; uniform vec2 uSize; void main() { vP = vec2(position.x + 0.5, 0.5 - position.y) * uSize; gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }`;
-const SCREEN_FS = COMMON + `
+const MARGIN = 16, WIDE = 320 + MARGIN * 2;
+// The layers of the original at their own size, next to each other: A, B and the window
+const LAYER_FS = COMMON + `
+in vec2 vP; out vec4 o;
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy); int p = q.x / ${WIDE}, x = q.x - p * ${WIDE}, y = q.y; o = vec4(0.0); if (y >= int(uSize.y)) return; uvec4 L = lineA(y); if ((L.x & 1u) == 0u) return;
+  uint shift = p == 0 ? lineB(y).x : p == 1 ? lineB(y).y : 0u; int px = clamp(x - int(shift), 0, ${SLOTS * 8 - 1}); uint s = texelFetch(tSlots, ivec2(p * ${SLOTS} + px / 8, y), 0).r;
+  int ix = px & 7, iy = int((s >> 16) & 7u); if ((s & 0x800u) != 0u) ix = 7 - ix; if ((s & 0x1000u) != 0u) iy = 7 - iy; uint c = pix(L.y, s & 0x7ffu, ix, iy); if (c != 0u) o = vec4(cram(((s >> 13) & 3u) * 16u + c, L.z), 1.0);
+}`;
+const SCREEN_FS = COMMON + SMOOTH + `
+uniform sampler2D tLayers;
+vec4 layer(int p, int x, int y) { return texelFetch(tLayers, ivec2(p * ${WIDE} + clamp(x + ${MARGIN}, 0, ${WIDE - 1}), clamp(y, 0, int(uSize.y) - 1)), 0); }
+vec4 softly(int p, float x, int y, float fy) {
+  int X = int(floor(x)); vec4 n[25]; n[12] = layer(p, X, y); bool same = true; for (int k = 0; k < 9; k++) { int q = (k / 3 + 1) * 5 + k % 3 + 1; if (q != 12) { n[q] = layer(p, X + k % 3 - 1, y + k / 3 - 1); if (n[q] != n[12]) same = false; } }
+  if (same) return n[12]; for (int k = 0; k < 25; k++) { int a = k % 5 - 2, b = k / 5 - 2; if (max(abs(a), abs(b)) == 2) n[k] = abs(a) + abs(b) == 4 ? n[12] : layer(p, X + a, y + b); } return redraw(n, vec2(x - float(X), fy));
+}
 uniform sampler2D tSprites, tInfo; uniform highp sampler2D tWay; uniform bool uWay; uniform bool uHd; uniform vec4 uShow; uniform vec3 uFade;
 in vec2 vP; out vec4 o;
 struct Px { vec4 c; float hi; };
@@ -155,9 +218,11 @@ Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
       return r;
     }
   }
-  int ix = int(floor(fx)), iy = int(row); if (hf) ix = 7 - ix; if (vf) iy = 7 - iy;
-  uint c = pix(L.y, s & 0x7ffu, ix, iy);
-  r.c = c == 0u ? vec4(0.0) : vec4(cram(pal * 16u + c, cr), 1.0);
+  if (uSoft > 0.0) r.c = softly(p, x, y, fy); else {
+    int ix = int(floor(fx)), iy = int(row); if (hf) ix = 7 - ix; if (vf) iy = 7 - iy;
+    uint c = pix(L.y, s & 0x7ffu, ix, iy);
+    r.c = c == 0u ? vec4(0.0) : vec4(cram(pal * 16u + c, cr), 1.0);
+  }
   if (e.a != 0u && !under) r.c = mix(r.c, room, k);
   return r;
 }
@@ -206,7 +271,7 @@ export class Compositor {
       tWay: tex(new Float32Array(LINES * 4), 1, LINES, T.RGBAFormat, T.FloatType, 'RGBA32F'),
       tTint: tex(new Float32Array(CRAMS * 2 * REFS * 4), CRAMS * 2, REFS, T.RGBAFormat, T.FloatType, 'RGBA32F'),
     };
-    this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uWay: { value: false }, uShow: { value: [1, 1, 1, 1] }, uFade: { value: [1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null } };
+    this.u = { uSize: { value: { x: 320, y: 224, isVector2: true } }, tAtlas: { value: null }, uHd: { value: true }, uWay: { value: false }, uShow: { value: [1, 1, 1, 1] }, uFade: { value: [1, 1, 1] }, tSprites: { value: null }, tInfo: { value: null }, uSoft: { value: 0 }, uFlat: { value: false }, tFlat: { value: null }, tLayers: { value: null } };
     for (const k in this.t) this.u[k] = { value: this.t[k] };
     this.cam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const MAX = 1400, g = new T.InstancedBufferGeometry(), q = new T.PlaneGeometry(1, 1);
@@ -219,6 +284,7 @@ export class Compositor {
     this.sprScene = new T.Scene(); this.sprScene.add(sm); this.mesh = sm;
     const full = new T.Mesh(new T.PlaneGeometry(1, 1), mat('precision highp float;' + SCREEN_VS, SCREEN_FS, false)); full.frustumCulled = false;
     this.scrScene = new T.Scene(); this.scrScene.add(full);
+    const lay = new T.Mesh(full.geometry, mat('precision highp float;' + SCREEN_VS, LAYER_FS, false)); lay.frustumCulled = false; this.layScene = new T.Scene(); this.layScene.add(lay);
     this.budget = 16; this.ahead = new Ahead(); this.fades = [null, null, null]; this.pages = 0; this.makeAtlas(1); this.tintRows = new Map();
   }
 
@@ -335,7 +401,7 @@ export class Compositor {
 
   /* frame --------------------------------------------------------------- */
   // list: result of Matcher.frame, or null to redraw the original
-  render(c, matcher, list, { scale = this.scale, show = [1, 1, 1, 1], highlight = null, way = null } = {}) {
+  render(c, matcher, list, { scale = this.scale, show = [1, 1, 1, 1], highlight = null, way = null, soft = false } = {}) {
     const t = this.t, up = k => { t[k].needsUpdate = true; };
     t.tVram.image.data = c.vram; up('tVram'); t.tLines.image.data = c.lines; up('tLines');
     t.tSlots.image.data = c.slots; up('tSlots'); t.tCram.image.data = c.cram; up('tCram');
@@ -387,7 +453,12 @@ export class Compositor {
       this.rt?.dispose(); this.rt = new T.WebGLRenderTarget(w, h, { count: 2, depthBuffer: false, magFilter: T.NearestFilter, minFilter: T.NearestFilter, generateMipmaps: false });
       this.u.tSprites.value = this.rt.textures[0]; this.u.tInfo.value = this.rt.textures[1]; this.r.setSize(w, h, false);
     }
-    const s0 = this.u.tSprites.value, s1 = this.u.tInfo.value; this.u.tSprites.value = this.u.tInfo.value = null; // never read what is being written
+    const s0 = this.u.tSprites.value, s1 = this.u.tInfo.value, { u } = this; u.tSprites.value = u.tInfo.value = u.tFlat.value = u.tLayers.value = null; // never read what is being written
+    if (soft && scale > 1) { // first everything at its own size, to look for lines in
+      const o = { depthBuffer: false, magFilter: T.NearestFilter, minFilter: T.NearestFilter, generateMipmaps: false }; if (!this.lay) this.lay = new T.WebGLRenderTarget(WIDE * 3, LINES, o); if (this.flat?.width !== c.w || this.flat.height !== c.h) { this.flat?.dispose(); this.flat = new T.WebGLRenderTarget(c.w, c.h, { ...o, count: 2 }); }
+      u.uSoft.value = 0; this.r.setRenderTarget(this.lay); this.r.render(this.layScene, this.cam); u.uFlat.value = true; this.r.setRenderTarget(this.flat); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam); u.uFlat.value = false;
+      u.tLayers.value = this.lay.texture; u.tFlat.value = this.flat.textures[0]; u.uSoft.value = scale;
+    } else u.uSoft.value = 0;
     this.r.setRenderTarget(this.rt); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam);
     this.u.tSprites.value = s0; this.u.tInfo.value = s1;
     this.r.setRenderTarget(null); this.r.render(this.scrScene, this.cam);

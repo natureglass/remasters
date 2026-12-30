@@ -36,6 +36,15 @@ When a lot goes on, some games need more time than there is between two moves, a
 - **Finding the speed.** `app/studio/pace.js` plays about 160 moments of the recordings again, 90 frames each, at speed 1 and 2, and counts how often sprites move. Where they move more often at 2, the processor was holding the game back. For those it tries every speed, and suggests the lowest one that brings 95% of the gain. A game that gets faster nearly everywhere may have no pace of its own, and then there is only a warning.
 - **The catch.** A slow moment on the console is also an easier one. Without the slowdown it is as fast as the rest of the game.
 
+## Smooth pixels
+
+Whatever has no painted art yet is enlarged with clean lines instead of blocks, so a half-finished remaster still looks like one thing. Games without a remaster get the same in HD.
+
+- **First at its own size.** The layers A, B and the window go into one small texture, all original sprites into another. That costs next to nothing, and saves looking up tiles again and again.
+- **Then the lines.** For every pixel on the screen, `redraw` in `compositor.js` looks at the 5 by 5 original pixels around it. Where the colours show that a line runs across a corner, that corner gets the colour from the other side, along a line of 45 degrees or a flatter or steeper one. Colours that are nearly the same flow into each other. Spots where all nine nearest pixels are equal are skipped.
+- **It fits in.** This happens while drawing, not to the finished picture. So smooth motion, line scrolling, priorities and HD art on top work as before, and it needs no preparation per game. A sprite also looks at the sprites next to it, because large things are made of several.
+- **Classic never does this.** A slow device switches it off by itself, before it lowers the detail of painted art.
+
 ## Smooth motion
 
 Many games move things every second or third frame only. Xenon 2 does it every third: a bullet stands still for three frames and then jumps 9 pixels. In HD such things glide (`app/motion.js`).

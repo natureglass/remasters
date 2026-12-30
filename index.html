@@ -71,8 +71,11 @@
         <div class="tools">
           <button id="pause">Pause</button><button id="save">Save</button><button id="load">Load</button>
           <label class="vol">Volume <input id="volume" type="range" min="0" max="100" value="80"></label>
-          <label class="vol" title="Many games move things every second or third frame only. In HD they glide instead."><input id="smooth" type="checkbox" checked> Smooth motion</label>
-          <label class="vol" id="boost-box" hidden title="This remaster runs the processor of the console faster, so that busy scenes don't slow down. They are harder that way. Classic always runs as it was."><input id="boost" type="checkbox" checked> Less slowdown</label>
+          <details class="opts"><summary>HD options</summary><div>
+            <label title="What isn't painted yet is drawn with clean lines instead of blocks."><input id="soft" type="checkbox" checked> Smooth pixels</label>
+            <label title="Many games move things every second or third frame only. In HD they glide instead."><input id="smooth" type="checkbox" checked> Smooth motion</label>
+            <label id="boost-box" hidden title="This remaster runs the processor of the console faster, so that busy scenes don't slow down. They are harder that way. Classic always runs as it was."><input id="boost" type="checkbox" checked> Less slowdown</label>
+          </div></details>
           <button id="full">Full screen</button><button id="reset">Restart game</button>
         </div>
         <p id="hint">Arrow keys to move, Z X C for A B C, Enter for Start, H to switch version. Gamepads work too.</p>
