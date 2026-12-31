@@ -7,7 +7,7 @@
  "app/core.js": "6a6ba3c587be",
  "app/core.wasm": "a1a5275ad0a0",
  "app/dom.js": "43fd9e9ee756",
- "app/engine.js": "9ea71c2ba1d2",
+ "app/engine.js": "3277d7e7bde9",
  "app/hd/ahead.js": "78e506b72755",
  "app/hd/bands.js": "a5b2192072df",
  "app/hd/compositor.js": "aca156f6bfc3",
@@ -16,7 +16,7 @@
  "app/hd/pack.js": "9b5a5f079f96",
  "app/input.js": "8bd3c6dc7193",
  "app/library.js": "f62c603f7d71",
- "app/main.js": "f7cd9808d467",
+ "app/main.js": "cdaddbcc9523",
  "app/motion.js": "b9ef0f5c195d",
  "app/store.js": "28625615bace",
  "app/studio/effectpanel.js": "c102daf2fbd9",
@@ -35,8 +35,8 @@
  "app/studio/tree.js": "9f0d42b20a16",
  "app/studio/ui.js": "cde4b681ef5a",
  "app/worker.js": "c286d4c36a84",
- "index.html": "4d9f096c2aa7",
- "style.css": "a9051e372e2f",
+ "index.html": "5ec04b45a4cf",
+ "style.css": "638113315ec4",
  "vendor/fflate.js": "5b481cfde32c",
  "vendor/three.js": "f998f359f8ea"
 }

@@ -50,7 +50,7 @@
     <div id="stage">
       <div id="bar">
         <svg class="mark" viewBox="0 0 88 56" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M20 0h48c8 0 12 5 14 13 4 14 6 24 6 32 0 8-4 11-9 11-6 0-10-5-16-14-2-3-4-4-8-4H33c-4 0-6 1-8 4-6 9-10 14-16 14-5 0-9-3-9-11 0-8 2-18 6-32C8 5 12 0 20 0zm3 11v6h-6v7h6v6h7v-6h6v-7h-6v-6zm39-1a4.500 4.500 0 100 9 4.500 4.500 0 000-9zm-9 6.500a4.500 4.500 0 100 9 4.500 4.500 0 000-9zm18 0a4.500 4.500 0 100 9 4.500 4.500 0 000-9zM62 23a4.500 4.500 0 100 9 4.500 4.500 0 000-9z"/></svg>
-        <p><b>Sega Mega Drive</b><span id="bar-game"></span></p>
+        <p><b>Sega Mega Drive</b><span id="bar-game"></span></p><span class="fast" hidden></span>
         <button id="set" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10 1h4l.6 3.100 1.900.8 2.600-1.800 2.800 2.800-1.800 2.600.8 1.900L24 10v4l-3.100.6-.8 1.900 1.800 2.600-2.800 2.800-2.600-1.800-1.900.8L14 24h-4l-.6-3.100-1.900-.8-2.600 1.800-2.800-2.800 1.800-2.600-.8-1.900L0 14v-4l3.100-.6.8-1.900-1.800-2.600 2.800-2.800 2.600 1.800 1.900-.8zm2 7a4 4 0 100 8 4 4 0 000-8z"/></svg></button>
         <button id="wide" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.400" aria-hidden="true"><path d="M2 8.500V2h6.500M15.500 2H22v6.500M22 15.500V22h-6.500M8.500 22H2v-6.500"/></svg></button>
         <button id="more" aria-label="Menu"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="3" r="3"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="21" r="3"/></svg></button>
@@ -70,7 +70,7 @@
         </div>
         <div class="tools">
           <button id="pause">Pause</button><button id="save">Save</button><button id="load">Load</button>
-          <label class="vol" title="Volume"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="volume" aria-label="Volume" type="range" min="0" max="100" value="80"></label>
+          <label class="vol" title="Volume"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="volume" aria-label="Volume" type="range" min="0" max="100" value="80"></label><span class="fast" hidden></span>
           <details class="opts"><summary>HD options</summary><div>
             <label title="What isn't painted yet is drawn with clean lines instead of blocks."><input id="soft" type="checkbox" checked> Smooth pixels</label>
             <label title="Many games move things every second or third frame only. In HD they glide instead."><input id="smooth" type="checkbox" checked> Smooth motion</label>

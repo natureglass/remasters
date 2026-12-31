@@ -90,11 +90,11 @@ async function loadPacks(list, { remember: keep = true, quiet = false } = {}) {
     const mine = S.view === 'studio' && await studio.preview(); if (mine) stack.unshift(mine);
     await engine.setPacks(stack, p => { text.textContent = `Loading the remaster ${Math.round(p * 100)}%`; }); S.stack = list; if (keep) remember({ stack: list.map(o => o.id) });
   } finally { cover.hidden = true; }
-  $('#boost-box').hidden = engine.cpu === 1 || S.view === 'studio';
+  $('#boost-box').hidden = engine.cpu === 1 || S.view === 'studio'; engine.tellSpeed();
   drawSide();
 }
 function setMode(m) {
-  S.mode = m; engine.setMode(m); $('#flip').setAttribute('aria-checked', m !== 'classic'); $('#split').hidden = m !== 'split'; $('#after').style.clipPath = m === 'split' ? 'inset(0 0 0 var(--x, 50%))' : '';
+  S.mode = m; engine.setMode(m); engine.tellSpeed(); $('#flip').setAttribute('aria-checked', m !== 'classic'); $('#split').hidden = m !== 'split'; $('#after').style.clipPath = m === 'split' ? 'inset(0 0 0 var(--x, 50%))' : '';
   for (const b of $('#lever').children) b.setAttribute('aria-checked', b.dataset.mode === m);
 }
 function drawSide() {
@@ -177,7 +177,9 @@ function drawCheats(box) {
     h('button', { type: 'button', onclick: e => { form.hidden = false; e.target.hidden = true; form.querySelector('input').focus({ preventScroll: true }); form.scrollIntoView({ block: 'nearest' }); } }, 'Add a code'), form);
 }
 $('#cheats').ontoggle = () => { if ($('#cheats').open) drawCheats($('#cheats div')); };
-$('#boost').onchange = e => { engine.boost = e.target.checked; keep('boost', e.target.checked ? '1' : '0'); };
+$('#boost').onchange = e => { engine.boost = e.target.checked; keep('boost', e.target.checked ? '1' : '0'); engine.tellSpeed(); };
+// a small sign beside the volume (in the bar, on a phone) while the remaster runs the console faster than it was
+engine.addEventListener('speed', ({ detail: v }) => { for (const s of document.querySelectorAll('.fast')) { s.hidden = v === 1; s.textContent = s.closest('#bar') ? `${v}x` : `CPU ${v}x`; s.title = `The processor of the console runs ${v} times as fast, so that busy scenes don't slow down. Only in HD and Compare. You can switch it off under HD options: Less slowdown.`; } });
 $('#full').onclick = () => { if (phone) enter(); else ($('#stage').requestFullscreen || $('#stage').webkitRequestFullscreen)?.call($('#stage')); };
 /* The player on a phone: the game and the buttons to play it. It covers the page by itself, so it works in every
    browser; the button in the bar hides the browser as well, where that is possible. */
@@ -195,7 +197,7 @@ $('#set').onclick = () => sheet('Settings', h('label', { class: 'field' }, h('sp
   h('label', { class: 'field' }, h('span', {}, 'Buttons'), h('select', { onchange: e => { keep('pad', e.target.value); pad(); } }, [['auto', 'Whatever the game was made for'], ['3', 'Three: A B C'], ['6', 'Six: A B C and X Y Z']].map(([v, t]) => h('option', { value: v, selected: saved('pad', 'auto') === v }, t)))),
   h('label', { class: 'tick' }, 'Smooth pixels in HD', h('input', { type: 'checkbox', checked: engine.soft, onchange: e => { $('#soft').checked = e.target.checked; $('#soft').onchange(e); } })),
   h('label', { class: 'tick' }, 'Smooth motion in HD', h('input', { type: 'checkbox', checked: engine.smooth, onchange: e => { $('#smooth').checked = e.target.checked; $('#smooth').onchange(e); } })),
-  engine.cpu > 1 ? h('label', { class: 'tick' }, 'Less slowdown in HD', h('input', { type: 'checkbox', checked: engine.boost, onchange: e => { $('#boost').checked = e.target.checked; $('#boost').onchange(e); } })) : null,
+  engine.cpu > 1 ? h('label', { class: 'tick' }, `Less slowdown in HD (CPU ${engine.cpu}x)`, h('input', { type: 'checkbox', checked: engine.boost, onchange: e => { $('#boost').checked = e.target.checked; $('#boost').onchange(e); } })) : null,
   navigator.vibrate ? h('label', { class: 'tick' }, 'Vibrate on every press', h('input', { type: 'checkbox', checked: saved('buzz', '1') === '1', onchange: e => { keep('buzz', e.target.checked ? '1' : '0'); pad(); } })) : null);
 $('#wide').onclick = guard(async () => { const page = document.documentElement; if (document.fullscreenElement) return document.exitFullscreen(); if (!page.requestFullscreen) throw new Error('This browser has no full screen. Add the site to your home screen to play without the browser around it.'); await page.requestFullscreen({ navigationUI: 'hide' }); });
 $('#flip').onclick = () => { if (!S.stack.length && S.mode === 'classic') toast('Nobody painted this game yet. HD shows it with smooth pixels and smooth motion.'); setMode(S.mode === 'hd' ? 'classic' : 'hd'); };

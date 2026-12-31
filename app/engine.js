@@ -52,9 +52,10 @@ export class Engine extends EventTarget {
   }
   // How fast the main processor runs. Classic is always the console as it was.
   get speed() { return this.mode === 'classic' ? 1 : this.trial ?? (this.boost ? this.cpu : 1); }
+  tellSpeed() { if (this.told !== this.speed) this.emit('speed', this.told = this.speed); }
   // play: button presses from a recording instead of the player's
   async advance(n = 1, play = null) {
-    let next = null; if (!play && this.reel) { play = await this.reeling(n); const { rec, at } = this.reel || {}; if (rec) next = Array.from({ length: 6 }, (_, i) => [rec.pads[(at + i) * 2] || 0, rec.pads[(at + i) * 2 + 1] || 0]); } const pads = play || Array.from({ length: n }, () => this.input.read());
+    this.tellSpeed(); let next = null; if (!play && this.reel) { play = await this.reeling(n); const { rec, at } = this.reel || {}; if (rec) next = Array.from({ length: 6 }, (_, i) => [rec.pads[(at + i) * 2] || 0, rec.pads[(at + i) * 2 + 1] || 0]); } const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
     const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next, speed: this.speed, extra: !!this.added && (!!this.studio || this.mode !== 'classic') }, back ? [back] : []);
     if (slow && smooth) { this.smooth = false; this.emit('jumpy'); } this.way = smooth && this.running ? way : null;
