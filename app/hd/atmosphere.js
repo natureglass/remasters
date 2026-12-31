@@ -28,7 +28,7 @@ export class Atmosphere {
     this.light = new Float32Array(GW * GH * 4); this.a = new Float32Array(GW * GH * 3); this.b = new Float32Array(GW * GH * 3);
     this.kernels = [[1.9, 3.2], [5.6, 22]].map(([s, k]) => { const n = Math.ceil(s * 2.6), l = Array.from({ length: n * 2 + 1 }, (_, i) => Math.exp(-(((i - n) / s) ** 2) / 2)), sum = l.reduce((a, b) => a + b, 0); return { n, k, l: l.map(v => v / sum) }; }); this.reset();
   }
-  reset() { this.last = null; this.now = null; this.k = 0; this.peak = 200; this.time = 0; this.far = [0, 0]; this.near = [0, 0]; this.goal = [0, 0]; this.was = null; this.next = 1; this.bolt = null; this.run = {}; this.count = 0; }
+  reset() { this.last = null; this.now = null; this.k = 0; this.peak = 200; this.lit = 70; this.seen = 1; this.shown = false; this.time = 0; this.far = [0, 0]; this.near = [0, 0]; this.goal = [0, 0]; this.was = null; this.next = 1; this.bolt = null; this.run = {}; this.count = 0; }
 
   // packs: as the matcher has them. fx: the particles of this frame. Gives what the shader needs, or null.
   frame(c, ram, packs, fx) {
@@ -38,7 +38,9 @@ export class Atmosphere {
     // one makes way for the next; a new one starts at once when nothing was there
     const same = this.now === want || (this.now && want && same2(this.now, want)); if (same) this.now = want; if (!same || !want) { this.k -= dt / 20; if (this.k <= 0 || !this.now) { this.now = want; this.k = 0; } } else this.k = Math.min(1, this.k + dt / 30); if (dt === 0 && want && !this.shown) { this.now = want; this.k = 1; } this.shown = !!want;
     // when the game fades to black, so does this
-    let top = 0; const o = c.lines[(c.h >> 1) * 16 + 2] * 256; for (let i = 4; i < 256; i++) if ((i & 3) !== 3) top = Math.max(top, c.cram[o + i]); this.peak = Math.max(160, top, this.peak - dt * 0.03); const d = Math.max(0, Math.min(1, (top / this.peak - 0.06) / 0.7));
+    let top = 0; const o = c.lines[(c.h >> 1) * 16 + 2] * 256; for (let i = 4; i < 256; i++) if ((i & 3) !== 3) top = Math.max(top, c.cram[o + i]); this.peak = Math.max(160, top, this.peak - dt * 0.03); let d = Math.max(0, Math.min(1, (top / this.peak - 0.06) / 0.7));
+    // Some games leave a palette bright that is not in use just then, so what is on the screen counts as well
+    if (c.screen) { let lit = 0; for (let y = c.h >> 4; y < c.h * 0.8; y += 5) for (let x = 3, i = (y * 320 + 3) * 4; x < c.w; x += 5, i += 20) lit = Math.max(lit, c.screen[i], c.screen[i + 1], c.screen[i + 2]); this.lit = Math.max(70, lit, this.lit - dt * 0.25); const e = Math.max(0, Math.min(1, (lit / this.lit - 0.08) / 0.5)); this.seen += (e - this.seen) * (dt ? 1 - 0.8 ** dt : 1); d = Math.min(d, this.seen); }
     if (!this.now || this.k <= 0) return null; return this.state(this.now, dt, d, c, fx || []);
   }
   // How the layers moved: the far one, or the near one when that is all that moves. Smoothed, because games move in steps.

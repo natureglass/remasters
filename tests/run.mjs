@@ -213,6 +213,13 @@ await test('an atmosphere comes with its stage, follows the scenery and fades wi
   ram[16] = 2; for (let f = 1602; f < 1650; f++) S = A.frame(pic(f, 0), ram, packs, []); assert.equal(S, null); packs[0].exact = false; ram[16] = 1; assert.equal(A.frame(pic(1650, 0), ram, packs, []), null);
   const p = { ...pack, atmosphere: packs[0].json.atmosphere }; assert.deepEqual(checkPack(p), []); for (const [bad, re] of [[{ rain: {} }, /not a part/], [{ fog: { strength: 9 } }, /"strength" of the fog/], [{ sky: { colors: ['red'] } }, /"colors" of the sky/], [{ storm: { every: 0.2 } }, /"every"/], [{ when: { ram: 'zz' } }, /when/]]) assert.match(checkPack({ ...p, atmosphere: [bad] }).join('\n'), re);
 });
+await test('an add-on in a game that runs already is really there', async () => {
+  const { joinRom, writeAddon } = await import('../app/hd/pack.js'), wasm = fs.readFileSync(root + '/app/core.wasm'), size = 0x100000, base = Math.ceil(rom.length / 0x10000), mark = new Uint8Array(0x10000).fill(7);
+  const all = joinRom(rom.slice(), writeAddon({ size, parts: [{ at: size - 0x10000, data: mark }] })), core = await createCore(wasm); core.start(rom.slice()); for (let i = 0; i < 90; i++) core.frame(0); const old = core.save();
+  // a moment holds, for 64 places, which part of the cartridge is there. It has to be the one of the longer cartridge
+  core.start(all); const want = core.save(), bank = s => { for (let i = 0; i + 64 <= s.length; i++) { let k = 0; while (k < 64 && (s[i + k] === k % 16 || s[i + k] >= 0xfe)) k++; if (k === 64 && s[i + 15] === 15) return i; } return -1; }; const at = bank(want); assert.ok(at >= 0 && base < 16); assert.ok(bank(old) < 0); core.load(old); assert.equal(bank(core.save()), at); for (let i = 0; i < 30; i++) core.frame(0); assert.equal(bank(core.save()), at);
+  core.load(want); assert.equal(bank(core.save()), at); core.start(rom.slice()); core.load(old); assert.ok(bank(core.save()) < 0, 'without an add-on nothing changes');
+});
 await test('memory rules only run on the listed ROM', () => { const ram = new Uint8Array(65536); ram[0xf600] = 5; assert.ok(whenTrue({ ram: 'F600', value: 5 }, ram, true)); assert.ok(!whenTrue({ ram: 'F600', value: 5 }, ram, false)); assert.ok(!whenTrue([{ ram: 'F600', value: 5 }, { ram: 'F601', op: '>', value: 0 }], ram, true)); });
 await test('many good votes beat one perfect vote, and unfinished packs rank lower', () => {
   assert.ok(confidence(188, 12) > confidence(1, 0)); const p = (id, up, down, coverage) => ({ id, votes: { up, down }, coverage, roms: [{ sha256: 'a' }] });

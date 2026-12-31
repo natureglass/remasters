@@ -28,6 +28,14 @@ function machine(x) {
   const mem = words(), rest = new Set(), at = new Map(), keep = []; for (let a = 0; a < x.memory.buffer.byteLength; a += size) { if (skip.some(([s, e]) => a >= s && a + size <= e)) continue; const p = a >> 2; at.set(p, keep.length * PAGE); keep.push(p); rest.add(p); }
   const base = new Int32Array(keep.length * PAGE); keep.forEach((p, i) => base.set(mem.subarray(p, p + PAGE), i * PAGE)); return { words, rest, at, base, pages: [], last: [] };
 }
+// A saved moment also holds which part of the cartridge the console sees at each of 64 places. An add-on makes the
+// cartridge longer, so a moment from before that would show a copy of the old part where the new one is. chart: the
+// places of the cartridge as it is now, and where they are in a moment.
+function chartOf(state, size) {
+  const n = Math.ceil(size / 0x10000), want = Array.from({ length: 64 }, (_, i) => i % n); let at = -1;
+  for (let i = 0; i + 64 <= state.length; i++) { let k = 0; while (k < 64 && (state[i + k] === want[k] || state[i + k] >= 0xfe)) k++; if (k === 64 && state[i] === 0 && state[i + n - 1] === n - 1) { at = i; break; } }
+  return at < 0 ? null : { at, want: state.slice(at, at + 64) };
+}
 export async function createCore(wasm) {
   const wasi = {
     fd_close: () => ERR, fd_fdstat_get: () => ERR, fd_fdstat_set_flags: () => ERR,
@@ -37,7 +45,7 @@ export async function createCore(wasm) {
   };
   const { module, instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
   let hacks = new Map(), was = new Map(); // what cheats want in the cartridge for the next frame, and what was there before
-  let live = [], extra = true; // the places in the cartridge that an add-on changes under a condition, and whether HD is on
+  let chart = null, live = [], extra = true; // the places in the cartridge that an add-on changes under a condition, and whether HD is on
   let x = instance.exports, used = false, mask = 0, on = 1, moments = null;
   x._initialize();
   const mem = () => new Uint8Array(x.memory.buffer);
@@ -60,7 +68,7 @@ export async function createCore(wasm) {
       mem().set(rom, p);
       const hz = x.rm_start(rate, region);
       if (!hz) throw new Error('The emulator could not read this ROM');
-      x.rm_mute(mask); x.rm_capture(on); moments = machine(x); return hz;
+      x.rm_mute(mask); x.rm_capture(on); moments = machine(x); chart = addon ? chartOf(this.save(), rom.length) : null; return hz;
     },
     frame(p1 = 0, p2 = 0, skip = 0) {
       for (const p of live) { const on = p.when.some(w => w === 'hd' ? extra : whenTrue(w, peek, true)); if (on !== p.on) { p.on = on; const m = mem(), at = x.rm_mem(2); (on ? p.data : p.was).forEach((v, i) => { m[at + ((p.at + i) ^ 1)] = v; }); } }
@@ -93,7 +101,7 @@ export async function createCore(wasm) {
     mute(m) { mask = m; x.rm_mute(m); },
     reset() { x.rm_reset(); },
     save() { const n = x.rm_state_save(); return mem().slice(x.rm_state_buffer(), x.rm_state_buffer() + n); },
-    load(state) { mem().set(state, x.rm_state_buffer()); return x.rm_state_load(); },
+    load(state) { const m = mem(), o = x.rm_state_buffer(); m.set(state, o); if (chart) chart.want.forEach((v, i) => { const p = o + chart.at + i; if (v < 0xfe && m[p] < 0xfe) m[p] = v; }); return x.rm_state_load(); },
     // An exact copy of the machine at this moment, for jumping back and trying something else. Unlike a save state
     // it goes on without the slightest difference. Only for this run of the game. Pages that did not change since
     // the moment before are shared, so many of them fit in memory.
