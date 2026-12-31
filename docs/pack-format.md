@@ -96,7 +96,7 @@ Single 8 by 8 pieces, for text and animated spots: `list` holds fingerprint, x a
 "addon": { "name": "Level 5", "file": "addon/level-5.addon" }
 ```
 
-Something extra for the game itself, such as another level. Players need nothing but their own ROM. It is there in HD and Compare, and only on the exact ROMs in `roms`. In Classic the game stays as it was, except where you are inside something that only the add-on has.
+Something extra for the game itself, such as another level. Players need nothing but their own ROM. It works only on the exact ROMs in `roms`. An add-on decides for itself whether it is there in Classic too: when a part has `"hd"` in its `when`, it is there in HD and Compare, and in Classic the game stays as it was. Without any `"hd"`, Classic and HD play the same game, for as long as the remaster is in use.
 
 The file is `RMADDON1`, then zlib data: the length of a list (four bytes, big-endian), the list as JSON, and the data of all parts one after the other. The list can have [`stages`](#stages). It has the `size` of the cartridge with the add-on (up to 4 MB, in steps of 64 KB) and `parts`, each with `at`, `len` and, for places in the game that change, `when`: a list of `"hd"` and rules about the game's memory as under [music](#music). One of them is enough. The rules are looked at before every frame, and a part goes back to what it was when none holds. Parts with a rule may be 4 KB together at most, so an add-on can't hold the game. `writeAddon` in `app/hd/pack.js` makes the file.
 

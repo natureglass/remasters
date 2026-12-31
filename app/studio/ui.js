@@ -6,7 +6,7 @@ import { Matcher } from '../hd/matcher.js';
 import { planPages, rebuild, recognise } from './pages.js';
 import { makeStarter, growStarter } from './starter.js';
 import { bars } from '../area.js';
-import { checkStarter, checkGrown, grownBy, joinRom, readAddon } from '../hd/pack.js';
+import { checkStarter, checkGrown, grownBy, joinRom, readAddon, hdOnly } from '../hd/pack.js';
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
 import { Effecting } from './effectpanel.js';
@@ -257,7 +257,7 @@ export class Studio {
   }
   addonPart() {
     const a = this.p.addon;
-    return [h('h3', {}, 'Add-on'), h('p', { class: 'fine' }, a ? `Your remaster brings ${a.name}. Players need nothing but their own ROM. It is there in HD and Compare; Classic stays as it was.` : 'Do you have something extra for this game, such as another level? Put the .addon file here and it comes with your remaster.'),
+    return [h('h3', {}, 'Add-on'), h('p', { class: 'fine' }, a ? `Your remaster brings ${a.name}. Players need nothing but their own ROM. ${hdOnly(readAddon(a.bytes)) ? 'It is there in HD and Compare; Classic stays as it was.' : 'It is there in HD and in Classic.'}` : 'Do you have something extra for this game, such as another level? Put the .addon file here and it comes with your remaster.'),
       a ? h('label', { class: 'field' }, h('span', {}, 'What players call it'), h('input', { type: 'text', id: 'addon-name', maxLength: 60, value: a.name, onchange: e => { a.name = e.target.value.trim() || a.name; this.changed(); } })) : null,
       h('div', { class: 'row' }, h('button', { id: 'addon', onclick: guard(async () => { const [f] = await pickFile('.addon'); if (f) await this.takeAddon(f); }) }, a ? 'Choose another file' : 'Add a file'), a ? h('button', { class: 'link danger', onclick: guard(() => { this.leave(); delete this.p.addon; this.changed(true); }) }, 'Remove') : null)];
   }

@@ -1,7 +1,7 @@
 import { Engine } from './engine.js';
 import { CONFIG } from './config.js';
 import { loadIndex, forRom, forTitle, catalogue, version } from './library.js';
-import { normaliseRom, romInfo, openRomFile, openPackZip, openPackUrl, sha256, stageRec, stagesFrom, readAddon, openCodes } from './hd/pack.js';
+import { normaliseRom, romInfo, openRomFile, openPackZip, openPackUrl, sha256, stageRec, stagesFrom, readAddon, hdOnly, openCodes } from './hd/pack.js';
 import { Studio } from './studio/ui.js';
 import * as db from './store.js';
 import { h, $, toast, guard, pickFile } from './dom.js';
@@ -147,10 +147,10 @@ $('#smooth').onchange = e => { engine.smooth = e.target.checked; keep('smooth', 
 $('#soft').onchange = e => { engine.soft = e.target.checked; engine.fit(); keep('soft', e.target.checked ? '1' : '0'); engine.refresh(); };
 for (const o of document.querySelectorAll('.opts')) { addEventListener('click', e => { if (o.open && !e.composedPath().includes(o)) o.open = false; }); o.addEventListener('toggle', () => { const a = document.activeElement; if (!o.open && o.contains(a) && a.tagName !== 'SUMMARY') $('#screen').focus({ preventScroll: true }); /* so that the keys play again */ }); }
 /* The stages of this game: from its remasters, from its starter or from your own project, whichever knows the most.
-   What an add-on brings comes after them, and needs HD. */
+   What an add-on brings comes after them. Some add-ons are there in HD only. */
 function stages() {
   if (!S.rom) return []; const p = studio.p?.rom.sha256 === S.rom.sha ? studio.p : null, l = [...S.options.filter(o => o.exact).map(o => o.stages || o.pack?.json.stages), ...S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)).map(s => s.stages), p && (p.stages || stagesFrom(p.segs, p.known?.levels))].filter(Boolean);
-  const best = l.sort((a, b) => b.list.length - a.list.length)[0], more = engine.added && engine.addon ? readAddon(engine.addon).stages : null, of = (s, hd) => s ? s.list.map(({ name, value }) => ({ name, value, hd, way: s })) : []; return [...of(best, false), ...of(more, true)];
+  const best = l.sort((a, b) => b.list.length - a.list.length)[0], add = engine.added && engine.addon ? readAddon(engine.addon) : null, of = (s, hd) => s ? s.list.map(({ name, value }) => ({ name, value, hd, way: s })) : []; return [...of(best, false), ...of(add?.stages, hdOnly(add))];
 }
 async function startAt({ name, value, hd, way }) {
   const cover = $('#cover'); cover.hidden = false; cover.firstElementChild.textContent = `Going to ${name}`; if (hd && S.mode === 'classic') setMode('hd');
