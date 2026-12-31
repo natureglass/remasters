@@ -41,7 +41,7 @@ Every remaster in the list has a page on the site, such as `remasters.amidar.dev
 
 ## Updates
 
-Browsers keep files for a while. So that nobody gets a mix of old and new ones, the site compares `files.json` with the last visit and fetches what changed. After you change something in `app`, `vendor`, `index.html` or `style.css` yourself, run `npm run files` before you push. `npm test` tells you when you forgot.
+Browsers keep files for a while. So that nobody gets a mix of old and new ones, the site compares `files.json` with the last visit and fetches what changed. GitHub needs a minute or two to publish everything. Who visits in between sees a short message, and the site starts as soon as the files are there. After you change something in `app`, `vendor`, `index.html` or `style.css` yourself, run `npm run files` before you push. `npm test` tells you when you forgot.
 
 ## Moving things
 
