@@ -105,7 +105,7 @@ with sync_playwright() as p:
     # finish
     pg.click('.steps >> text=Finish'); f = pg.locator('.panel input[type=text]'); f.nth(0).fill('Test edition'); f.nth(1).fill('Tester'); f.nth(1).press('Tab'); pg.wait_for_timeout(300); ok('typing in one field after another keeps both', ev('[remasters.studio.p.meta.name, remasters.studio.p.meta.author].join()') == 'Test edition,Tester', ev('remasters.studio.p.meta')); pg.screenshot(path=T + '/8-finish.png')
     with pg.expect_download() as d: pg.get_by_role('button', name='Save remaster').click()
-    pack = T + '/' + d.value.suggested_filename; d.value.save_as(pack); ok('the remaster is saved', os.path.getsize(pack) > 2000, d.value.suggested_filename)
+    pack = T + '/' + d.value.suggested_filename; d.value.save_as(pack); ok('the remaster is saved', os.path.getsize(pack) > 2000, d.value.suggested_filename); import zipfile; ok('with a picture for the list', any(n.startswith('preview.') for n in zipfile.ZipFile(pack).namelist()) and ev('!!remasters.studio.p.preview'))
     with pg.expect_download() as d: pg.get_by_role('button', name='Save project file').click()
     proj = T + '/project.zip'; d.value.save_as(proj); objs = ev('remasters.studio.p.objects.length')
     pg.get_by_role('button', name='Start again').click(); pg.wait_for_timeout(400); ok('a project can be cleared', ev('remasters.studio.p.objects.length') == 0)

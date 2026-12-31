@@ -60,9 +60,13 @@ export function growSet(set, { scan, segs, known }, planPages) {
 
 /* pictures ---------------------------------------------------------------- */
 export const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
-export const toBlob = c => new Promise((y, n) => c.toBlob(b => b ? y(b) : n(new Error('The picture is too large for this browser')), 'image/png'));
+// Not with toBlob of the canvas where possible: Chrome puts that off, up to a second for each picture, while it is busy.
+export const toBlob = async (c, type = 'image/png', quality) => {
+  const big = new Error('The picture is too large for this browser'); if (!globalThis.OffscreenCanvas?.prototype.convertToBlob) return new Promise((y, n) => c.toBlob(b => b ? y(b) : n(big), type, quality));
+  const o = new OffscreenCanvas(c.width, c.height); o.getContext('2d').drawImage(c, 0, 0); return o.convertToBlob({ type, quality }).catch(() => { throw big; });
+};
 // Shared packs use WebP where the browser can write it: a fraction of the size, with no visible loss.
-async function packed(c) { if (Math.max(c.width, c.height) <= 16383) { const b = await new Promise(y => c.toBlob(y, 'image/webp', 0.93)); if (b?.type === 'image/webp') return [b, 'webp']; } return [await toBlob(c), 'png']; }
+async function packed(c) { if (Math.max(c.width, c.height) <= 16383) { const b = await toBlob(c, 'image/webp', 0.93).catch(() => null); if (b?.type === 'image/webp') return [b, 'webp']; } return [await toBlob(c), 'png']; }
 async function packedBlob(b) { const t = String.fromCharCode(...new Uint8Array(await b.slice(0, 12).arrayBuffer())); if (/^RIFF[^]{4}WEBP/.test(t)) return [b, 'webp']; /* already packed: again would only cost quality */ const m = await createImageBitmap(b), c = canvas(m.width, m.height); c.getContext('2d').drawImage(m, 0, 0); m.close(); return packed(c); }
 export function original(o, w = o.size[0], h = o.size[1]) { const c = canvas(w, h); if (o.px) c.getContext('2d').putImageData(new ImageData(paint(o.px, o.palette, w, h), w, h), 0, 0); return c; }
 export const cellSize = (f, S) => [(f.size[0] + MARGIN * 2) * S, (f.size[1] + MARGIN * 2) * S];
@@ -205,6 +209,7 @@ export async function buildPack(p, { sheets = false } = {}) {
   if (fx.length) json.effects = fx; if (p.atmosphere?.length) json.atmosphere = structuredClone(p.atmosphere); const area = displayArea(p); if (area) json.area = area; if (p.cpu) json.cpu = p.cpu;
   const stages = p.stages || stagesFrom(p.segs, p.known?.levels); if (stages) json.stages = stages; if (p.cheats?.length) json.cheats = p.cheats;
   if (p.addon) { const n = `addon/${slug(p.addon.name)}.addon`; json.addon = { name: p.addon.name, file: n }; files[n] = new Blob([p.addon.bytes]); }
+  if (sheets && p.preview) files[p.preview.type === 'image/webp' ? 'preview.webp' : 'preview.png'] = p.preview;
   p.music.forEach((x, i) => { if (!x.blob || !x.when) return; const n = `music/${i + 1}-${slug(x.name)}.${x.ext}`; files[n] = x.blob; json.music.push({ name: x.name, file: n, when: x.when, mute: x.mute, volume: x.volume, loop: x.loop !== false }); });
   return { json, files, file: async n => files[n] };
 }
@@ -287,7 +292,7 @@ export async function addRemaster(p, pack) {
   p.effects = [...(q.effects || []).map(f => ({ ...f, keys: f.keys.filter(k => !own.has(k)) })).filter(f => f.keys.length), ...(p.effects || [])]; for (const m of q.music) if (!p.music.some(x => x.name === m.name)) p.music.push(m);
   if (p.removed) { const back = new Set(q.objects.flatMap(o => o.frames.map(f => f.key))); p.removed = p.removed.filter(k => !back.has(k)); }
   const m = p.meta; p.meta = { ...q.meta, name: m.name || q.meta.name, author: m.author || q.meta.author, credits: m.credits || q.meta.credits, version: next(q.meta.version, m.version) }; if (m.part !== undefined || p.known) { p.meta.part = m.part; delete p.meta.asBefore; }
-  p.atmosphere ??= q.atmosphere; if (p.area === undefined && q.area) p.area = q.area; if (!p.cpu && q.cpu) p.cpu = q.cpu; p.addon ??= q.addon; p.stages ??= q.stages; if (q.cheats) p.cheats = [...p.cheats || [], ...q.cheats.filter(c => !p.cheats?.some(d => cheatKey(d) === cheatKey(c)))]; p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
+  p.atmosphere ??= q.atmosphere; if (p.area === undefined && q.area) p.area = q.area; if (!p.cpu && q.cpu) p.cpu = q.cpu; p.addon ??= q.addon; p.stages ??= q.stages; p.preview ??= q.preview; if (q.cheats) p.cheats = [...p.cheats || [], ...q.cheats.filter(c => !p.cheats?.some(d => cheatKey(d) === cheatKey(c)))]; p.seq = Math.max(p.seq, q.seq); p.base = q.base; p.baseShare = q.baseShare; delete p.apart; return p;
 }
 // A changed remaster gets a new version, so 1.0.0 becomes 1.0.1. Whatever is higher already stays.
 const next = (v, mine) => { const a = /^(\d+)\.(\d+)\.(\d+)$/.exec(v || ''), b = /^(\d+)\.(\d+)\.(\d+)$/.exec(mine || ''); if (!a) return v || mine; const up = [a[1], a[2], +a[3] + 1].map(Number); return b && (b[1] - up[0] || b[2] - up[1] || b[3] - up[2]) > 0 ? mine : up.join('.'); };
@@ -299,6 +304,7 @@ export async function fromPack(rom, pack) {
   for (const s of j.scenes || []) p.scenes.push({ ...s, key: sceneKey(s), image: await pack.file(s.image), weight: 1 });
   if (j.effects) p.effects = keyedEffects(p, j.effects); if (j.atmosphere) p.atmosphere = structuredClone(j.atmosphere); if (j.cpu) p.cpu = j.cpu; if (j.area) p.area = j.area.map(a => ({ of: [...a.of], show: [...a.show], ...(a.always ? { always: true } : {}) }));
   if (j.stages) p.stages = j.stages; if (j.cheats) p.cheats = j.cheats;
+  for (const n of ['preview.webp', 'preview.png']) if (!p.preview && (!pack.files || pack.files[n])) p.preview = await pack.file(n).catch(() => undefined);
   if (j.addon) p.addon = { name: j.addon.name, bytes: new Uint8Array(await (await pack.file(j.addon.file)).arrayBuffer()) };
   for (const m of j.music || []) p.music.push({ name: m.name, when: m.when, mute: m.mute || [], volume: m.volume ?? 1, loop: m.loop, ext: m.file.split('.').pop(), blob: await pack.file(m.file) });
   if (j.tiles) for (const [h, x, y, c] of j.tiles.list) { const k = canvas(8 * S, 8 * S); k.getContext('2d').drawImage(await bmp(j.tiles.image), -x, -y); const cols = j.tiles.colors[c], palette = new Uint8Array(192), px = new Uint8Array(64); cols.forEach((v, i) => { if (v) { px[i] = i; for (let q = 0; q < 3; q++) palette[i * 3 + q] = parseInt(v.slice(q * 2, q * 2 + 2), 16); } }); p.tiles.push({ h, pal: 0, px, palette, blob: await toBlob(k), weight: 1 }); }

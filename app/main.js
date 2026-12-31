@@ -25,12 +25,15 @@ const need = g => h('p', { class: 'need' }, h('strong', {}, 'You need: '), isDem
 const find = g => h('a', { href: 'https://www.google.com/search?q=' + encodeURIComponent(`${g.title} Mega Drive cartridge ${/^(Europe|USA|Japan)/.exec(versions(g)[0])?.[0] || ''}`.trim()), target: '_blank', rel: 'noopener' }, 'Find the cartridge');
 // pack: the remaster to start with. Without it, the best one is chosen
 const start = (g, p, pack) => { const want = f => guard(async () => { S.want = { ...g, pack }; try { await f(); } finally { S.want = null; } }); return isDemo(g) ? h('button', { class: 'main', onclick: want(demo) }, 'Play it here') : h('button', { class: p ? 'main' : '', onclick: want(async () => openFiles(await pickFile('.bin,.md,.gen,.smd,.zip'))) }, 'Open my copy'); };
+// the picture that comes with a remaster. The title below it leads to the same page
+const picture = p => h('img', { src: new URL(p.preview, p.base).href, alt: '', width: 960, height: 600, loading: 'lazy' });
+const shot = p => p?.preview ? h('a', { class: 'shot', href: link(p), tabindex: -1, 'aria-hidden': 'true' }, picture(p)) : h('div', { class: 'shot' }, p ? 'No picture yet' : 'No remaster yet');
 function listGames() {
   const all = catalogue(S.index).filter(g => !phone || g.packs.length), search = $('#games-search'), box = search.querySelector('input'); search.hidden = all.length < 9;
   const draw = () => { const q = box.value.trim().toLowerCase(), l = all.filter(g => g.title.toLowerCase().includes(q)); $('#games-list').replaceChildren(...(l.length ? l.map(card) : [h('li', { class: 'fine' }, all.length ? 'Nobody has made a remaster of that game yet.' : 'The list can\'t be reached right now.')])); };
   const card = g => {
     const p = g.packs[0], demo = isDemo(g);
-    return h('li', { class: p ? 'hd' : '' }, h('h3', {}, p ? h('a', { href: link(p) }, g.title) : g.title), h('p', { class: 'state' }, p ? (g.packs.length > 1 ? [`${g.packs.length} remasters: `, g.packs.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])] : `${p.name} by ${p.author}, ${p.coverage || 0}% finished`) : 'Ready to paint: be the first to remaster it'), h('p', {}, p?.about || g.starters[0]?.about || '', p?.addon ? ` With ${p.addon}.` : ''),
+    return h('li', { class: p ? 'hd' : '' }, shot(p), h('h3', {}, p ? h('a', { href: link(p) }, g.title) : g.title), h('p', { class: 'state' }, p ? (g.packs.length > 1 ? [`${g.packs.length} remasters: `, g.packs.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])] : `${p.name} by ${p.author}, ${p.coverage || 0}% finished`) : 'Ready to paint: be the first to remaster it'), h('p', {}, p?.about || g.starters[0]?.about || '', p?.addon ? ` With ${p.addon}.` : ''),
       need(g), h('div', { class: 'row' }, start(g, p), p ? h('a', { class: 'button', href: link(p), 'aria-label': `Read more about ${p.name} for ${g.title}` }, 'Read more') : null,
         demo ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : find(g)));
   };
@@ -51,7 +54,7 @@ async function about(at) {
   const v = p.votes || { up: 0, down: 0 }, n = v.up + v.down, facts = [`by ${p.author}`, `version ${p.version}`, `${p.coverage || 0}% finished`, n ? `liked by ${v.up} of ${n}` : null, p.licence].filter(Boolean), more = g.packs.filter(q => q !== p);
   const body = h('div', { class: 'readme' }, h('p', { role: 'status' }, 'Loading the description...')), mine = () => S.rom && p.roms.some(r => r.sha256 === S.rom.sha), go = () => h('div', { class: 'row' }, mine() ? h('button', { class: 'main', onclick: resume }, 'Back to the game') : start({ ...g, roms: p.roms }, p, p.id), isDemo(g) ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : find(g), p.discussion ? h('a', { href: p.discussion, target: '_blank', rel: 'noopener' }, 'Rate on GitHub') : null);
   box.replaceChildren(h('div', { class: 'top' }, back, h('div', { class: 'what' }, h('p', { class: 'title' }, p.name), h('p', {}, `For ${g.title}, ` + facts.join(', ')), need({ ...g, roms: p.roms }), more.length ? h('p', {}, 'Other remasters of this game: ', more.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])) : null), go()), body);
-  const plain = () => { const t = box.querySelector('.title'); t.replaceWith(h('h1', { class: 'title' }, p.name)); return h('div', { class: 'readme' }, p.about ? h('p', {}, p.about) : null, p.addon ? h('p', {}, `It adds: ${p.addon}.`) : null); };
+  const plain = () => { const t = box.querySelector('.title'); t.replaceWith(h('h1', { class: 'title' }, p.name)); return h('div', { class: 'readme' }, p.preview ? h('p', {}, picture(p)) : null, p.about ? h('p', {}, p.about) : null, p.addon ? h('p', {}, `It adds: ${p.addon}.`) : null); };
   let show; try { const t = await findReadme(p.base); if (t) { show = await readme(t, { base: p.base, code: `${CONFIG.packsUrl}/blob/HEAD/${p.path}` }); box.append(h('div', { class: 'end' }, go())); } else show = plain(); } catch (e) { show = plain(); show.append(h('p', { class: 'fine' }, e.message)); box.dataset.id = ''; }
   body.replaceWith(show);
 }

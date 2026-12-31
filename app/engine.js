@@ -51,6 +51,14 @@ export class Engine extends EventTarget {
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
     const n = Math.min(4, Math.floor(this.acc + 1e-6)); if (n < 1) return; this.acc -= n; this.pending = this.advance(n).catch(e => { this.emit('trouble', e.message); }).finally(() => { this.pending = null; });
   }
+  // The picture on the screen in full HD, as a file for the list of games. Null when there is nothing to see on it.
+  async picture(width = 960) {
+    const c = this.c; if (!c?.usable) return null; const packs = this.matcher.packs, air = this.hasAir ? this.sky.frame(c, this.ram, packs, this.list?.effects) : null, [x, y, w, h] = this.area.now?.show || [0, 0, c.w, c.h];
+    this.comp.render(c, this.matcher, this.list, { scale: 4, soft: true, air, lite: false }); const k = this.hdCanvas.width / c.w, o = document.createElement('canvas'), z = o.getContext('2d'); o.width = width; o.height = Math.round(width / ((c.h > 224 ? 4 / 3 : 10 / 7) * (w / c.w) / (h / c.h)));
+    z.imageSmoothingQuality = 'high'; z.drawImage(this.hdCanvas, x * k, y * k, w * k, h * k, 0, 0, o.width, o.height); this.refresh();
+    const d = z.getImageData(0, 0, o.width, o.height).data; let lit = 0, n = 0; for (let i = 0; i < d.length; i += 404, n++) if (Math.max(d[i], d[i + 1], d[i + 2]) > 40) lit++; if (lit < n * 0.08) return null;
+    return new Promise(done => o.toBlob(done, 'image/webp', 0.84));
+  }
   // Too slow for all of this: see pace.js
   ease(what) {
     if (what === 'detail') { this.fit(); if (this.scale <= 2) { this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } }

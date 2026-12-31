@@ -35,6 +35,10 @@ It then runs after every change and every six hours. GitHub pauses timed jobs in
 
 Until this repository is online the site uses the copy of the demo remaster in `demo/packs`.
 
+## The picture in the list
+
+The front page shows a picture of every remaster. It is `preview.webp` (or `preview.png`) in the folder of the remaster, next to `pack.json`. The Studio puts one in every remaster that it saves: **Take a picture now** under Finish, or else what is on the screen at that moment. To use another one, replace the file. The site shows it in a frame of 16 to 10, and 960 pixels wide is enough. `scripts/index.mjs` puts it in the list by itself.
+
 ## The page of a remaster
 
 Every remaster in the list has a page on the site, such as `remasters.amidar.dev/#remaster/xenon2/xenon2-hd`. It shows the `README.md` in the folder of that remaster, with its pictures, tables and links, and a button to open the game. Without a README it shows the `about` line. Nothing has to be set up for it: a README that is added or changed shows up as soon as GitHub has published it. Pictures go in the same folder and are linked the usual way, for example `![Stage 1](img/readme/stage-1.webp)`. HTML in a README is limited to what GitHub allows as well; scripts, styles and frames are left out (`app/readme.js`).
