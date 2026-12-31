@@ -6,18 +6,20 @@ import { Atmosphere } from './hd/atmosphere.js';
 import { whenTrue, channelMask, readAddon } from './hd/pack.js';
 import { Input } from './input.js';
 import { Area } from './area.js';
+import { Pace } from './pace.js';
 
 const here = f => new URL(f, import.meta.url);
 
 export class Engine extends EventTarget {
   constructor(classic, hd) {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
-    this.matcher = new Matcher(); this.matcher.setPacks([]); this.sky = new Atmosphere(); this.airy = true; /* whether the player wants it */ if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = this.lite = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
+    this.pace = new Pace(); this.matcher = new Matcher(); this.matcher.setPacks([]); this.sky = new Atmosphere(); this.airy = true; /* whether the player wants it */ if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = this.pace.lite = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
     this.cpu = 1; this.boost = true; this.trial = undefined; // the speed of the processor that the remaster asks for, whether the player wants that, and what the Studio sets instead
     this.smooth = true; this.soft = true; this.way = null; this.area = new Area(); this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
   async init() {
     try { this.comp = new Compositor(this.hdCanvas); } catch (e) { console.error(e); throw new Error('This browser can\'t draw HD graphics (WebGL 2 is needed). Try an up-to-date Chrome, Edge, Firefox or Safari.'); }
+    new ResizeObserver(() => { const was = this.scale; this.fit(); if (this.scale !== was) { this.pace.wait(); this.refresh(); } }).observe(this.classic); document.addEventListener('visibilitychange', () => this.pace.wait());
     this.comp.onroom = () => this.refresh(); if (this.small || navigator.deviceMemory < 4) this.comp.budget = 6;
     this.hdCanvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.emit('trouble', 'The graphics driver restarted. Reload the page to carry on; your last save is safe.'); });
     this.audio = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
@@ -35,22 +37,27 @@ export class Engine extends EventTarget {
   async start(rom, region = 0) {
     await this.calm(); await this.stop(); const { hz } = await this.call('start', { rom, region }); this.hz = hz === 50 ? 49.7015 : 59.9228; this.loaded = true; this.addon = null; if (this.added) await this.addOn(this.stack); this.matcher.reset(); this.out.port.postMessage('clear'); this.play();
   }
-  play() { if (this.running || !this.loaded || this.going) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
+  play() { if (this.running || !this.loaded || this.going) return; this.running = true; this.audio.resume(); this.last = 0; this.acc = 0; this.dts = []; this.pace.wait(); this.raf = requestAnimationFrame(t => this.tick(t)); this.music.forEach(m => m.on && m.el.play().catch(() => {})); this.emit('state'); }
   async stop() { if (!this.running) return; this.running = false; cancelAnimationFrame(this.raf); await this.pending; this.out.port.postMessage('clear'); this.music.forEach(m => m.el.pause()); if (this.way) { this.way = null; if (this.cap) this.show(this.cap, this.ram, true); } /* a paused picture has everything in its place */ this.emit('state'); }
   toggle() { return this.running ? this.stop() : this.play(); }
 
   tick(t) {
     if (!this.running) return; this.raf = requestAnimationFrame(t => this.tick(t));
-    const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 1 / this.hz; this.last = t;
+    const real = this.last ? (t - this.last) / 1000 : 1 / this.hz, dt = Math.min(0.1, real); this.last = t;
     this.dts.push(dt); if (this.dts.length > 40) this.dts.shift();
-    // too slow for full HD: draw at half the detail rather than stutter
-    // Still too slow after that: do without smooth motion too. With painted art, that art matters more than smooth pixels.
-    if (this.mode !== 'classic' && (this.scale > 2 || this.soft || this.smooth || (this.sky.shown && this.airy && !this.studio)) && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.lag = 0; if (this.sky.shown && this.airy && !this.lite) this.lite = true; else if (this.soft && (this.stack.length || this.scale <= 2)) { this.soft = false; this.emit('blocky'); } else if (this.scale > 2) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } else if (this.sky.shown && this.airy && !this.studio) { /* in the Studio it is being made */ this.airy = false; this.emit('bare'); } else { this.smooth = false; this.emit('jumpy'); } } } else this.lag = 0;
+    if (this.mode !== 'classic') this.ease(this.pace.step(real, { scale: this.scale, soft: this.soft && (this.stack.length > 0 || this.scale <= 2), air: this.sky.shown && this.airy && (this.studio ? 'made here' : true), smooth: this.smooth }));
     if (this.pending) { this.acc += dt * this.hz; this.acc = Math.min(this.acc, 3); return; }
     const mid = [...this.dts].sort((a, b) => a - b)[this.dts.length >> 1]; // on a matching display, one frame per refresh
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
     const n = Math.min(4, Math.floor(this.acc + 1e-6)); if (n < 1) return; this.acc -= n; this.pending = this.advance(n).catch(e => { this.emit('trouble', e.message); }).finally(() => { this.pending = null; });
   }
+  // Too slow for all of this: see pace.js
+  ease(what) {
+    if (what === 'detail') { this.fit(); if (this.scale <= 2) { this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } }
+    else if (what === 'soft') { this.soft = false; this.fit(); this.emit('blocky'); } else if (what === 'air') { this.airy = false; this.emit('bare'); } else if (what === 'smooth') { this.smooth = false; this.emit('jumpy'); }
+  }
+  // The player switches something on or off: 'soft', 'air' or 'smooth'. What is switched on by hand stays on.
+  choose(what, on, own = true) { this[what === 'air' ? 'airy' : what] = on; this.pace.keep(what, on && own); this.pace.wait(); this.fit(); }
   // How fast the main processor runs. Classic is always the console as it was.
   get speed() { return this.mode === 'classic' ? 1 : this.trial ?? (this.boost ? this.cpu : 1); }
   tellSpeed() { if (this.told !== this.speed) this.emit('speed', this.told = this.speed); }
@@ -59,7 +66,7 @@ export class Engine extends EventTarget {
     this.tellSpeed(); let next = null; if (!play && this.reel) { play = await this.reeling(n); const { rec, at } = this.reel || {}; if (rec) next = Array.from({ length: 6 }, (_, i) => [rec.pads[(at + i) * 2] || 0, rec.pads[(at + i) * 2 + 1] || 0]); } const pads = play || Array.from({ length: n }, () => this.input.read());
     const needRam = this.matcher.packs.some(p => p.exact) || this.wantRam;
     const back = this.spare(); const smooth = this.smooth && this.running && this.mode !== 'classic', { cap, audio, ram, way, slow } = await this.call('run', { pads, back, ram: needRam, replay: !!play, smooth, next, speed: this.speed, extra: !!this.added && (!!this.studio || this.mode !== 'classic') }, back ? [back] : []);
-    if (slow && smooth) { this.smooth = false; this.emit('jumpy'); } this.way = smooth && this.running ? way : null;
+    if (slow && smooth && !this.pace.kept.has('smooth')) { this.smooth = false; this.emit('jumpy'); } this.way = smooth && this.running ? way : null;
     if (this.running && !this.reel) this.out.port.postMessage(audio, [audio.buffer]);
     this.show(cap, ram);
   }
@@ -71,7 +78,7 @@ export class Engine extends EventTarget {
   show(buf, ram, again) {
     if (!again) this.back = this.cap; this.cap = buf; this.ram = ram ?? this.ram;
     const c = this.c = new Capture(buf, this.layout); if (!c.w) return;
-    if (c.w !== this.classic.width || c.h !== this.classic.height) { this.classic.width = c.w; this.classic.height = c.h; this.area.changed = true; }
+    if (c.w !== this.classic.width || c.h !== this.classic.height) { this.classic.width = c.w; this.classic.height = c.h; this.area.changed = true; this.fit(c.w, c.h); }
     if (this.area.step(c)) this.emit('size', { w: c.w, h: c.h });
     if (!this.img || this.img.width !== c.w || this.img.height !== c.h) this.img = this.cx.createImageData(c.w, c.h);
     const d = this.img.data, s = c.screen; for (let y = 0, o = 0; y < c.h; y++) for (let x = 0, i = y * 1280; x < c.w; x++, i += 4, o += 4) { d[o] = s[i + 2]; d[o + 1] = s[i + 1]; d[o + 2] = s[i]; d[o + 3] = 255; }
@@ -79,14 +86,14 @@ export class Engine extends EventTarget {
     // The HD canvas lies on top of the original one. A few frames can't be rebuilt
     // (see core/capture.h); then it steps aside and the original shows through.
     const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram, this.way) : null;
-    if (this.list && this.comp.follow(this.list.planes, c, c.frame % 30 ? null : this.matcher.memory(c))) this.emit('stage');
-    const showHd = ok && this.mode !== 'classic', air = showHd && this.airy && this.hasAir ? this.sky.frame(c, this.ram, this.matcher.packs, this.list?.effects) : null; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way, soft: this.soft, air, lite: this.lite });
+    if (this.list && this.comp.follow(this.list.planes, c, c.frame % 30 ? null : this.matcher.memory(c))) { this.pace.wait(); this.emit('stage'); }
+    const showHd = ok && this.mode !== 'classic', air = showHd && this.airy && this.hasAir ? this.sky.frame(c, this.ram, this.matcher.packs, this.list?.effects) : null; if (showHd && !(this.running && this.pace.blank)) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way, soft: this.soft, air, lite: this.pace.lite });
     if (this.hdCanvas.hidden === showHd) this.hdCanvas.hidden = !showHd;
     this.rules(); this.emit('frame', c);
   }
   // Does one of the remasters that are on have an atmosphere?
   get hasAir() { return this.matcher.packs.some(p => p.json.atmosphere); }
-  setMode(m) { this.mode = m; this.emit('mode', m); this.rules(); return this.refresh(); }
+  setMode(m) { this.mode = m; this.pace.wait(); this.emit('mode', m); this.rules(); return this.refresh(); }
 
   // stack: [{ pack, exact }] with the preferred pack first
   async setPacks(stack, progress) {
@@ -105,8 +112,11 @@ export class Engine extends EventTarget {
     this.added = !!addon; if (addon && this.loaded) await this.putIn(addon);
   }
   async putIn(addon) { await this.pending; if (await this.call('addon', { addon })) this.matcher.reset(); this.addon = addon; }
-  // how many pixels of the screen one of the game takes
-  fit() { const l = this.stack.map(s => s.pack.json.scale); this.scale = this.slow ? 2 : Math.max(this.soft ? 3 : 2, Math.min(4, ...l, l.length || this.soft ? 4 : 2)); }
+  // How many pixels are drawn for one of the game: no more than the art has, the screen shows, or this device can do.
+  fit(w = this.c?.w, h = this.c?.h) {
+    const l = this.stack.map(s => s.pack.json.scale), full = Math.max(this.soft ? 3 : 2, Math.min(4, ...l, l.length || this.soft ? 4 : 2)), r = this.classic.getBoundingClientRect(), dots = (globalThis.devicePixelRatio || 1) * Math.max(r.width / w, r.height / h);
+    this.scale = Math.max(2, Math.min(full, this.pace.most, dots > 0 && dots < Infinity ? Math.ceil(dots - 0.05) : 4));
+  }
   rules() {
     let mask = 0, taken = false;
     for (const t of this.music) {

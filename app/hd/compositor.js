@@ -4,7 +4,7 @@ import { LINES, SLOTS } from '../capture.js';
 import { tint } from './matcher.js';
 import { keyOfHash } from './bands.js';
 import { Ahead } from './ahead.js';
-import { AIR_FS, NOISE_FS, BLUR_FS, NOISE_SIZE, GRID as AIR, airUniforms, setAir } from './atmosphere.js';
+import { AIR_FS, VEIL_FS, NOISE_FS, BLUR_FS, NOISE_SIZE, GRID as AIR, airUniforms, setAir } from './atmosphere.js';
 
 const PAGE = 2048, GRID = 6, SLOT = Math.floor(PAGE / GRID), FADE = 9, CRAMS = 8, REFS = 1024, EDGE = 2;
 
@@ -179,19 +179,29 @@ void main() {
   uint shift = p == 0 ? lineB(y).x : p == 1 ? lineB(y).y : 0u; int px = clamp(x - int(shift), 0, ${SLOTS * 8 - 1}); uint s = texelFetch(tSlots, ivec2(p * ${SLOTS} + px / 8, y), 0).r;
   int ix = px & 7, iy = int((s >> 16) & 7u); if ((s & 0x800u) != 0u) ix = 7 - ix; if ((s & 0x1000u) != 0u) iy = 7 - iy; uint c = pix(L.y, s & 0x7ffu, ix, iy); if (c != 0u) o = vec4(cram(((s >> 13) & 3u) * 16u + c, L.z), 1.0);
 }`;
+// The same layers once more, with a mark in alpha where a pixel looks like all of its neighbours. Most of a picture does,
+// and there is nothing to smooth there. 0: nothing here, 1/3: nothing here nor around it, 2/3: a pixel, 1: one of many alike.
+const MARK_FS = `precision highp float; precision highp int; in vec2 vP; out vec4 o; uniform sampler2D tLayers;
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy); int p = q.x / ${WIDE} * ${WIDE}; vec4 c = texelFetch(tLayers, q, 0); bool same = true;
+  for (int k = 0; k < 9; k++) { ivec2 d = ivec2(clamp(q.x + k % 3 - 1, p, p + ${WIDE - 1}), clamp(q.y + k / 3 - 1, 0, int(uSize.y) - 1)); if (texelFetch(tLayers, d, 0) != c) same = false; }
+  o = vec4(c.rgb, (c.a * 2.0 + (same ? 1.0 : 0.0)) / 3.0);
+}`.replace('uniform sampler2D', 'uniform vec2 uSize; uniform sampler2D');
 // air: with the atmosphere of a stage. Remasters without one get a shader without it.
 const SCREEN_FS = air => COMMON + SMOOTH + `
 uniform sampler2D tLayers;
-vec4 layer(int p, int x, int y) { return texelFetch(tLayers, ivec2(p * ${WIDE} + clamp(x + ${MARGIN}, 0, ${WIDE - 1}), clamp(y, 0, int(uSize.y) - 1)), 0); }
+vec4 marked(int p, int x, int y) { return texelFetch(tLayers, ivec2(p * ${WIDE} + clamp(x + ${MARGIN}, 0, ${WIDE - 1}), clamp(y, 0, int(uSize.y) - 1)), 0); }
+vec4 layer(int p, int x, int y) { vec4 c = marked(p, x, y); return vec4(c.rgb, step(0.5, c.a)); }
 vec4 softly(int p, float x, int y, float fy) {
-  int X = int(floor(x)); vec4 n[25]; n[12] = layer(p, X, y); bool same = true; for (int k = 0; k < 9; k++) { int q = (k / 3 + 1) * 5 + k % 3 + 1; if (q != 12) { n[q] = layer(p, X + k % 3 - 1, y + k / 3 - 1); if (n[q] != n[12]) same = false; } }
-  if (same) return n[12]; for (int k = 0; k < 25; k++) { int a = k % 5 - 2, b = k / 5 - 2; if (max(abs(a), abs(b)) == 2) n[k] = abs(a) + abs(b) == 4 ? n[12] : layer(p, X + a, y + b); } return redraw(n, vec2(x - float(X), fy));
+  int X = int(floor(x)); vec4 m = marked(p, X, y); if (m.a > 0.9) return m; if (m.a > 0.2 && m.a < 0.5) return vec4(0.0);
+  vec4 n[25]; for (int k = 0; k < 25; k++) { int a = k % 5 - 2, b = k / 5 - 2; n[k] = layer(p, abs(a) + abs(b) == 4 ? X : X + a, abs(a) + abs(b) == 4 ? y : y + b); } return redraw(n, vec2(x - float(X), fy));
 }
 uniform sampler2D tSprites, tInfo; uniform highp sampler2D tWay; uniform bool uWay; uniform bool uHd; uniform vec4 uShow; uniform vec3 uFade;
 in vec2 vP; out vec4 o;
 struct Px { vec4 c; float hi; };
 vec4 art(uvec4 e, vec2 uv, uint cr) { return tinted(textureLod(tAtlas, vec3((vec2(e.rg) + uv) / ${PAGE}.0, float(e.b & 255u)), 0.0), e.a - 1u, cr); }
-Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
+// hidden: something solid is in front, so only its priority matters, unless that brings it to the front
+Px plane(int p, float x, int y, float fy, uvec4 L, uint shift, bool hidden) {
   uint cr = L.z; // the colours are those of the line on the screen
   if (uWay && p < 2) { // smooth motion: the layer is on its way, so this spot shows what is a bit further on it
     vec4 w = texelFetch(tWay, ivec2(0, y), 0); vec2 d = p == 0 ? w.xy : w.zw;
@@ -205,7 +215,7 @@ Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
   uint s = texelFetch(tSlots, ivec2(p * ${SLOTS} + si, y), 0).r;
   float fx = px - float(si) * 8.0; uint row = (s >> 16) & 7u;
   bool hf = (s & 0x800u) != 0u, vf = (s & 0x1000u) != 0u;
-  uint pal = (s >> 13) & 3u; Px r; r.hi = float((s >> 15) & 1u);
+  uint pal = (s >> 13) & 3u; Px r; r.hi = float((s >> 15) & 1u); if (hidden && r.hi < 0.5) { r.c = vec4(0.0); return r; }
   uvec4 e = uvec4(0u); bool under = false; vec4 room = vec4(0.0); float k = uFade[p]; // k: how far a background has blended in
   if (uHd) {
     int cell = int(s >> 20);
@@ -237,10 +247,10 @@ void main() {
   vec3 back = cram(0u, L.z);
   if ((L.x & 1u) == 0u || ((L.x & 4u) != 0u && x < 8.0) || (x >= float(C.w) && x < float(D.x))) { o = vec4(back, 1.0); return; }
   bool ste = (L.x & 2u) != 0u;
-  Px b = plane(1, x, y, fy, L, B.y), a; a.c = vec4(0.0); a.hi = 0.0;
-  if (x >= float(C.x) && x < float(C.y)) a = plane(2, x, y, fy, L, 0u);
-  else if (x >= float(B.z) && x < float(B.w)) a = plane(0, x, y, fy, L, B.x);
-  b.c *= uShow.y; a.c *= uShow.x;
+  Px a, b; a.c = vec4(0.0); a.hi = 0.0;
+  if (x >= float(C.x) && x < float(C.y)) a = plane(2, x, y, fy, L, 0u, false);
+  else if (x >= float(B.z) && x < float(B.w)) a = plane(0, x, y, fy, L, B.x, false);
+  a.c *= uShow.x; b = plane(1, x, y, fy, L, B.y, a.c.a > 0.9985); b.c *= uShow.y;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec4 s = texelFetch(tSprites, q, 0) * uShow.z, n = texelFetch(tInfo, q, 0) * uShow.z;
   ${air ? 'if (x < float(C.x) || x >= float(C.y)) air(vP, back, b.c, a.c, s); /* never on a panel */' : ''}
@@ -288,16 +298,23 @@ export class Compositor {
     this.sprScene = new T.Scene(); this.sprScene.add(sm); this.mesh = sm;
     const quad = new T.PlaneGeometry(1, 1), pass = fs => { const m = new T.Mesh(quad, mat('precision highp float;' + SCREEN_VS, fs, false)), s = new T.Scene(); m.frustumCulled = false; s.add(m); return s; }; this.pass = pass;
     this.scrScene = pass(SCREEN_FS(false)); this.airScene = null;
-    this.layScene = pass(LAYER_FS);
+    this.layScene = pass(LAYER_FS); this.markScene = pass(MARK_FS);
     this.budget = 16; this.ahead = new Ahead(); this.fades = [null, null, null]; this.pages = 0; this.makeAtlas(1); this.tintRows = new Map();
   }
 
+  // Everything in an atmosphere that is soft by nature is drawn at half the detail first: clouds, fog, beams, shadow and light.
+  airPass(air, lite, c, scale) {
+    const u = this.u; setAir(u, air, lite); if (air.shadow) { for (const down of [false, true]) { u.uDown.value = down; u.tHalf.value = down ? this.half[0].texture : null; this.r.setRenderTarget(this.half[+down]); this.r.render(this.blurScene, this.cam); } u.tShade.value = this.half[1].texture; }
+    if (air.light[1]) { const l = u.tLight.value; l.image.data = air.grid; l.needsUpdate = true; }
+    const k = lite || scale < 3 ? 1 : 2, w = c.w * k, h = c.h * k; if (this.veil?.width !== w || this.veil.height !== h) { this.veil?.dispose(); this.veil = new T.WebGLRenderTarget(w, h, { count: 3, depthBuffer: false, magFilter: T.LinearFilter, minFilter: T.LinearFilter, generateMipmaps: false }); }
+    this.r.setRenderTarget(this.veil); this.r.render(this.veilScene, this.cam); [u.tVeilA.value, u.tVeilB.value, u.tVeilC.value] = this.veil.textures;
+  }
   // Makes what an atmosphere needs, the first time that there is one.
   airReady() {
     if (this.airScene) return; const u = this.u, own = airUniforms(); for (const k in own) u[k] = { value: own[k] }; const rt = (w, h, wrap) => new T.WebGLRenderTarget(w, h, { depthBuffer: false, magFilter: T.LinearFilter, minFilter: T.LinearFilter, generateMipmaps: false, wrapS: wrap, wrapT: wrap });
     const lamp = new T.DataTexture(new Float32Array(AIR.w * AIR.h * 4), AIR.w, AIR.h, T.RGBAFormat, T.FloatType); lamp.internalFormat = 'RGBA32F'; lamp.magFilter = lamp.minFilter = T.NearestFilter; lamp.generateMipmaps = false; lamp.colorSpace = T.NoColorSpace; u.tLight = { value: lamp };
-    const noise = rt(NOISE_SIZE, NOISE_SIZE, 1000 /* RepeatWrapping */); this.half = [0, 1].map(() => rt(WIDE / 2, LINES / 2, T.ClampToEdgeWrapping)); u.tHalf = { value: null }; u.uDown = { value: false }; u.tNoise = { value: null }; u.tShade = { value: null }; const size = u.uSize.value, was = { ...size };
-    size.x = size.y = 1; this.r.setRenderTarget(noise); this.r.render(this.pass(NOISE_FS), this.cam); Object.assign(size, was); u.tNoise.value = noise.texture; this.blurScene = this.pass(BLUR_FS(WIDE)); this.airScene = this.pass(SCREEN_FS(true)); this.r.setRenderTarget(null); this.r.compile(this.airScene, this.cam);
+    const noise = rt(NOISE_SIZE, NOISE_SIZE, 1000 /* RepeatWrapping */); this.half = [0, 1].map(() => rt(WIDE / 2, LINES / 2, T.ClampToEdgeWrapping)); u.tHalf = { value: null }; u.uDown = { value: false }; u.tNoise = { value: null }; u.tShade = { value: null }; for (const k of 'ABC') u['tVeil' + k] = { value: null }; const size = u.uSize.value, was = { ...size };
+    size.x = size.y = 1; this.r.setRenderTarget(noise); this.r.render(this.pass(NOISE_FS), this.cam); Object.assign(size, was); u.tNoise.value = noise.texture; this.blurScene = this.pass(BLUR_FS(WIDE)); this.veilScene = this.pass(VEIL_FS); this.airScene = this.pass(SCREEN_FS(true)); this.r.setRenderTarget(null); this.r.compile(this.airScene, this.cam);
   }
 
   /* atlas --------------------------------------------------------------- */
@@ -466,12 +483,12 @@ export class Compositor {
       this.u.tSprites.value = this.rt.textures[0]; this.u.tInfo.value = this.rt.textures[1]; this.r.setSize(w, h, false);
     }
     const s0 = this.u.tSprites.value, s1 = this.u.tInfo.value, { u } = this; u.tSprites.value = u.tInfo.value = u.tFlat.value = u.tLayers.value = null; // never read what is being written
-    if (air) { this.airReady(); u.tShade.value = u.tHalf.value = null; }
+    if (air) { this.airReady(); u.tShade.value = u.tHalf.value = u.tVeilA.value = u.tVeilB.value = u.tVeilC.value = null; }
     if ((soft && scale > 1) || air) { // first everything at its own size, to look for lines in
       const o = { depthBuffer: false, magFilter: T.NearestFilter, minFilter: T.NearestFilter, generateMipmaps: false }; if (!this.lay) this.lay = new T.WebGLRenderTarget(WIDE * 3, LINES, o); if (this.flat?.width !== c.w || this.flat.height !== c.h) { this.flat?.dispose(); this.flat = new T.WebGLRenderTarget(c.w, c.h, { ...o, count: 2 }); }
       u.uSoft.value = 0; const clean = soft && scale > 1; this.r.setRenderTarget(this.lay); this.r.render(this.layScene, this.cam); if (clean) { u.uFlat.value = true; this.r.setRenderTarget(this.flat); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam); u.uFlat.value = false; }
-      u.tLayers.value = this.lay.texture; u.tFlat.value = this.flat.textures[0]; u.uSoft.value = clean ? scale : 0;
-      if (air) { setAir(u, air, lite); if (air.shadow) { for (const down of [false, true]) { u.uDown.value = down; u.tHalf.value = down ? this.half[0].texture : null; this.r.setRenderTarget(this.half[+down]); this.r.render(this.blurScene, this.cam); } u.tShade.value = this.half[1].texture; } if (air.light[1]) { const l = u.tLight.value; l.image.data = air.grid; l.needsUpdate = true; } }
+      this.marks ??= new T.WebGLRenderTarget(WIDE * 3, LINES, o); u.tLayers.value = this.lay.texture; this.r.setRenderTarget(this.marks); this.r.render(this.markScene, this.cam); u.tFlat.value = this.flat.textures[0]; u.uSoft.value = clean ? scale : 0;
+      if (air) this.airPass(air, lite, c, scale); u.tLayers.value = this.marks.texture;
     } else u.uSoft.value = 0;
     this.r.setRenderTarget(this.rt); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam);
     this.u.tSprites.value = s0; this.u.tInfo.value = s1;

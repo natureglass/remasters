@@ -220,6 +220,29 @@ await test('an add-on in a game that runs already is really there', async () => 
   core.start(all); const want = core.save(), bank = s => { for (let i = 0; i + 64 <= s.length; i++) { let k = 0; while (k < 64 && (s[i + k] === k % 16 || s[i + k] >= 0xfe)) k++; if (k === 64 && s[i + 15] === 15) return i; } return -1; }; const at = bank(want); assert.ok(at >= 0 && base < 16); assert.ok(bank(old) < 0); core.load(old); assert.equal(bank(core.save()), at); for (let i = 0; i < 30; i++) core.frame(0); assert.equal(bank(core.save()), at);
   core.load(want); assert.equal(bank(core.save()), at); core.start(rom.slice()); core.load(old); assert.ok(bank(core.save()) < 0, 'without an add-on nothing changes');
 });
+await test('a slow device gets less detail first, and keeps what the player switched on', async () => {
+  const { Pace } = await import('../app/pace.js');
+  // cost: how long a picture takes to draw. rest: how long everything else takes
+  const run = (cost, { rest = 1 / 60, keep = [], from = 4, seconds = 120, studio = false } = {}) => {
+    const P = new Pace(), on = { scale: from, soft: true, air: studio ? 'made here' : true, smooth: true }, did = []; keep.forEach(k => P.keep(k, true));
+    for (let t = 0; t < seconds;) { const dt = Math.min(0.2, Math.max(rest, P.blank ? 0 : cost(on, P.lite))); t += dt; const w = P.step(Math.min(dt, 0.1), on); if (!w) continue; did.push(w); if (w === 'detail') on.scale = Math.min(from, P.most); else if (w !== 'lite') on[w] = false; } return [did.join(' '), on.scale];
+  };
+  const costs = k => (o, lite) => k * o.scale ** 2 / 16 * (1 + (o.soft ? 0.8 : 0) + (o.air ? lite ? 0.5 : 0.8 : 0) + (o.smooth ? 0.1 : 0));
+  assert.deepEqual(run(costs(0.005)), ['', 4], 'fast enough'); assert.deepEqual(run(costs(0.011)), ['detail', 3]); assert.deepEqual(run(costs(0.017)), ['detail lite detail', 2]);
+  assert.deepEqual(run(costs(0.06)), ['detail lite detail soft', 2]); assert.deepEqual(run(costs(0.06), { keep: ['soft'] }), ['detail lite detail air', 2]); assert.deepEqual(run(costs(0.5), { keep: ['soft', 'air', 'smooth'] }), ['detail lite detail', 2]);
+  assert.deepEqual(run(costs(0.5)), ['detail lite detail soft air smooth', 2]); assert.deepEqual(run(costs(0.5), { studio: true }), ['detail lite detail soft smooth', 2], 'what is being made in the Studio stays'); assert.deepEqual(run(costs(0.03), { from: 2 }), ['', 2]);
+  assert.deepEqual(run(costs(0.004), { rest: 1 / 30 }), ['', 4], 'a screen that only does 30 pictures a second'); const P = new Pace(); for (let i = 0; i < 2000; i++) { if (i % 60 === 0) P.wait(); assert.equal(P.step(0.05, { scale: 4, soft: true, air: true, smooth: true }), null, 'loading does not count'); }
+});
+await test('smooth motion looks less far ahead on a slow device, and still knows the next move', async () => {
+  const { Motion } = await import('../app/motion.js'), core = await createCore(fs.readFileSync(root + '/app/core.wasm')), M = new Motion(core), real = performance.now; let now = 0; core.start(rom.slice()); for (let i = 0; i < 200; i++) core.frame(0); core.setCapture(1); core.frame(0); M.step(core.capture(), 1, 0); assert.ok(M.now);
+  const go = (cost, n) => { let slow = false; for (let i = 0; i < n; i++) { const times = [now, now += cost]; performance.now = () => times.shift(); try { slow = M.look([0, 0], null) || slow; } finally { performance.now = real; } } return slow; };
+  assert.equal(go(5, 200), false); assert.equal(M.ahead, 0); assert.equal(go(20, 40), false); assert.equal(M.ahead, 1); assert.equal(go(12, 40), false); assert.equal(M.ahead, 2); assert.equal(go(12, 80), false); assert.equal(M.plan.at.length, 4); assert.equal(go(16, 40), true);
+});
+await test('links in a README go to the right place, and nowhere dangerous', async () => {
+  const { target, anchor } = await import('../app/readme.js'), base = 'https://x.github.io/packs/a/b/', code = 'https://github.com/x/packs/blob/HEAD/packs/a/b/', go = h => target(h, base, code);
+  assert.equal(anchor("What's new in 2.0?"), 'whats-new-in-20'); assert.deepEqual(go('#New-Stages'), { at: 'new-stages' }); assert.equal(go('img/a.webp').file, base + 'img/a.webp'); assert.equal(go('docs/x.md').url, code + 'docs/x.md'); assert.equal(go('../c/').file, 'https://x.github.io/packs/a/c/');
+  assert.equal(go('https://example.com/a').url, 'https://example.com/a'); assert.equal(go('//example.com/a').url, 'https://example.com/a'); for (const bad of ['javascript:alert(1)', ' JaVaScRiPt:alert(1)', 'java\nscript:alert(1)', 'data:text/html,x', 'vbscript:x', 'file:///etc']) assert.equal(go(bad), null, bad);
+});
 await test('memory rules only run on the listed ROM', () => { const ram = new Uint8Array(65536); ram[0xf600] = 5; assert.ok(whenTrue({ ram: 'F600', value: 5 }, ram, true)); assert.ok(!whenTrue({ ram: 'F600', value: 5 }, ram, false)); assert.ok(!whenTrue([{ ram: 'F600', value: 5 }, { ram: 'F601', op: '>', value: 0 }], ram, true)); });
 await test('many good votes beat one perfect vote, and unfinished packs rank lower', () => {
   assert.ok(confidence(188, 12) > confidence(1, 0)); const p = (id, up, down, coverage) => ({ id, votes: { up, down }, coverage, roms: [{ sha256: 'a' }] });

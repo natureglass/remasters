@@ -2,7 +2,7 @@
 // ahead, sees where everything goes next, and comes back. Until a thing gets there, it is drawn on its way.
 import { Capture, LINES } from './capture.js';
 
-const AHEAD = 6, MOST = 8, FAR = 32, SPR = 80; // frames to look ahead, the longest wait between two moves, the largest move, sprites
+const AHEAD = [6, 4, 3], MOST = 8, FAR = 32, SPR = 80; // frames to look ahead (fewer on slow devices), the longest wait between two moves, the largest move, sprites
 const wrap = (v, n) => { v %= n; return v > n / 2 ? v - n : v <= -n / 2 ? v + n : v; }, len = Math.hypot;
 
 // Where everything is in a frame.
@@ -47,7 +47,7 @@ function carry(a, st, b, to, n, each) {
 }
 
 export class Motion {
-  constructor(core) { this.core = core; this.buf = null; this.on = true; this.times = []; this.reset(); }
+  constructor(core) { this.core = core; this.buf = null; this.on = true; this.times = []; this.ahead = 0; this.reset(); }
   reset() { this.now = null; this.plan = null; this.idle = 0; this.waits = []; }
   // how long things wait between two moves in this game, most of the time
   get beat() { const n = []; let best = 0; for (const w of this.waits) { n[w] = (n[w] || 0) + 1; if (n[w] > (n[best] || 0)) best = w; } return best; }
@@ -78,7 +78,7 @@ export class Motion {
     const { at, t } = this.plan, o = i * 2, a = at[t], s = this.now.line[i], x = a.line[o], y = a.line[o + 1];
     for (let k = t + 1; k < at.length; k++) { const b = at[k].line; if (b[o] === x && b[o + 1] === y) continue; let dx = wrap(b[o] - x, a.W), dy = wrap(y - b[o + 1], a.H);
       // some games scroll over a few pixels only, and move the whole map along
-      const near = (d, v) => { if (Math.abs(d - v) <= 4 || Math.abs(d) < 5) return d; for (const m of [8, 16]) { const e = v + wrap(d - v, m); if (Math.abs(e - v) <= 2) return e; } return d; }; dx = near(dx, s.vx); dy = near(dy, s.vy); return len(dx, dy) > FAR ? null : [k - t, dx, dy]; } return null;
+      const near = (d, v) => { if (Math.abs(d - v) <= 4 || Math.abs(d) < 5) return d; for (const m of [8, 16]) { const e = v + wrap(d - v, m); if (Math.abs(e - v) <= 2) return e; } return d; }; dx = near(dx, s.vx); dy = near(dy, s.vy); return len(dx, dy) > FAR ? null : [k - t, dx, dy]; } const n = s.wait - s.since; return s.wait > 1 && n >= at.length - t ? [n, s.vx, s.vy] : null; /* its next move is due later than was looked: it goes on as before */
   }
   // how much of a move is done by now
   part(since, left) { const all = since + left, beat = this.beat; if (all <= MOST) return since / all; return beat > 1 && left < beat ? (beat - left) / beat : 0; /* it starts to move */ }
@@ -111,8 +111,10 @@ export class Motion {
   // pads: what is pressed now. next: the coming ones, when they are known. poke(k): memory changes of a recording
   look(pads, next, poke) {
     const z = performance.now(), { core } = this, { f, st } = this.now, at = [f], to = [], [a, b] = pads; let s = st.slice(); core.mark(); core.silent(1); core.setCapture(1);
-    for (let k = 0; k < AHEAD; k++) { poke?.(k); const p = next?.[k] || pads; core.frame(p[0], p[1], 0); this.buf = core.capture(this.buf); const g = read(new Capture(this.buf, core.layout)); if (!g.ok) break; const m = match(at[k].list, s, g.list); s = carry(at[k].list, s, g.list, m, 1); at.push(g); to.push(m); }
+    for (let k = 0; k < AHEAD[this.ahead]; k++) { poke?.(k); const p = next?.[k] || pads; core.frame(p[0], p[1], 0); this.buf = core.capture(this.buf); const g = read(new Capture(this.buf, core.layout)); if (!g.ok) break; const m = match(at[k].list, s, g.list); s = carry(at[k].list, s, g.list, m, 1); at.push(g); to.push(m); }
     core.recall(); this.plan = { t: 0, at, to, pad: a | b << 16, pads: next?.length ? next.map(([a, b]) => a | b << 16) : null }; this.idle++;
-    const l = this.times; l.push(performance.now() - z); if (l.length > 40) l.shift(); return l.length === 40 && [...l].sort((a, b) => a - b)[20] > 14; // true: too much for this device
+    // Slow devices look less far ahead. That takes less time at once, and most things move every second or third frame.
+    const l = this.times; l.push(performance.now() - z); if (l.length < 40) return false; const mid = l.sort((a, b) => a - b)[20]; this.times = []; if (mid < 10) return false;
+    if (this.ahead < AHEAD.length - 1) { this.ahead++; return false; } return mid > 14; // true: too much for this device
   }
 }

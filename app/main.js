@@ -4,6 +4,7 @@ import { loadIndex, forRom, forTitle, catalogue, version } from './library.js';
 import { normaliseRom, romInfo, openRomFile, openPackZip, openPackUrl, sha256, stageRec, stagesFrom, readAddon, hdOnly, openCodes } from './hd/pack.js';
 import { Studio } from './studio/ui.js';
 import * as db from './store.js';
+import { findReadme, readme } from './readme.js';
 import { h, $, toast, guard, pickFile } from './dom.js';
 
 const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: [], starters: [], cheats: [], reached: [] }, on: new Map() };
@@ -14,23 +15,48 @@ const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => useP
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
 studio.renew = async () => { const i = await loadIndex(); if (!i.reached.length) return false; S.index = i; return true; }; // the newest list
 studio.cheats = () => cheats(); studio.stages = () => stages();
-const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') { studio.fetchOfficial(); studio.draw(); } return i; });
+const library = loadIndex().then(i => { S.index = i; S.listed = true; listGames(); route(); if (S.view === 'studio') { studio.fetchOfficial(); studio.draw(); } return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
 
 /* the games there is something for ------------------------------------------- */
 const DEMO = 'c44c1d349ac7835b9a410ef3f58e9800897726c72be646208cf62dc9c8e0b975'; // a free game that comes with the site
+const isDemo = g => g.roms.some(r => r.sha256 === DEMO), versions = g => [...new Set(g.roms.map(r => version(r.label)))];
+const need = g => h('p', { class: 'need' }, h('strong', {}, 'You need: '), isDemo(g) ? 'nothing. This free game comes with the site.' : versions(g).join(', or '));
+const find = g => h('a', { href: 'https://www.google.com/search?q=' + encodeURIComponent(`${g.title} Mega Drive cartridge ${/^(Europe|USA|Japan)/.exec(versions(g)[0])?.[0] || ''}`.trim()), target: '_blank', rel: 'noopener' }, 'Find the cartridge');
+// pack: the remaster to start with. Without it, the best one is chosen
+const start = (g, p, pack) => { const want = f => guard(async () => { S.want = { ...g, pack }; try { await f(); } finally { S.want = null; } }); return isDemo(g) ? h('button', { class: 'main', onclick: want(demo) }, 'Play it here') : h('button', { class: p ? 'main' : '', onclick: want(async () => openFiles(await pickFile('.bin,.md,.gen,.smd,.zip'))) }, 'Open my copy'); };
 function listGames() {
   const all = catalogue(S.index).filter(g => !phone || g.packs.length), search = $('#games-search'), box = search.querySelector('input'); search.hidden = all.length < 9;
   const draw = () => { const q = box.value.trim().toLowerCase(), l = all.filter(g => g.title.toLowerCase().includes(q)); $('#games-list').replaceChildren(...(l.length ? l.map(card) : [h('li', { class: 'fine' }, all.length ? 'Nobody has made a remaster of that game yet.' : 'The list can\'t be reached right now.')])); };
   const card = g => {
-    const p = g.packs[0], v = [...new Set(g.roms.map(r => version(r.label)))], demo = g.roms.some(r => r.sha256 === DEMO);
-    return h('li', { class: p ? 'hd' : '' }, h('h3', {}, g.title), h('p', { class: 'state' }, p ? (g.packs.length > 1 ? `${g.packs.length} remasters` : `${p.name} by ${p.author}, ${p.coverage || 0}% finished`) : 'Ready to paint: be the first to remaster it'), h('p', {}, p?.about || g.starters[0]?.about || '', p?.addon ? ` With ${p.addon}.` : ''),
-      h('p', { class: 'need' }, h('strong', {}, 'You need: '), demo ? 'nothing. This free game comes with the site.' : v.join(', or ')),
-      h('div', { class: 'row' }, demo ? h('button', { class: 'main', onclick: () => $('#demo').click() }, 'Play it here') : h('button', { class: p ? 'main' : '', onclick: guard(async () => { S.want = g; try { await openFiles(await pickFile('.bin,.md,.gen,.smd,.zip')); } finally { S.want = null; } }) }, 'Open my copy'),
-        demo ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : h('a', { href: 'https://www.google.com/search?q=' + encodeURIComponent(`${g.title} Mega Drive cartridge ${/^(Europe|USA|Japan)/.exec(v[0])?.[0] || ''}`.trim()), target: '_blank', rel: 'noopener' }, 'Find the cartridge')));
+    const p = g.packs[0], demo = isDemo(g);
+    return h('li', { class: p ? 'hd' : '' }, h('h3', {}, p ? h('a', { href: link(p) }, g.title) : g.title), h('p', { class: 'state' }, p ? (g.packs.length > 1 ? [`${g.packs.length} remasters: `, g.packs.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])] : `${p.name} by ${p.author}, ${p.coverage || 0}% finished`) : 'Ready to paint: be the first to remaster it'), h('p', {}, p?.about || g.starters[0]?.about || '', p?.addon ? ` With ${p.addon}.` : ''),
+      need(g), h('div', { class: 'row' }, start(g, p), p ? h('a', { class: 'button', href: link(p), 'aria-label': `Read more about ${p.name} for ${g.title}` }, 'Read more') : null,
+        demo ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : find(g)));
   };
   box.oninput = draw; draw();
 }
+
+/* the page of one remaster, with its README ------------------------------------ */
+// #remaster/game/name, from its folder in the list. Can be shared, and the back button works.
+const HASH = '#remaster/', link = p => HASH + p.path.replace(/^packs\/|\/$/g, ''), TITLE = document.title;
+function route() {
+  const at = location.hash; if (at.startsWith(HASH)) { if (S.view !== 'about' || S.at !== at) { S.at = at; engine.stop(); view('about'); } return about(at); }
+  if (S.view !== 'about') return; if (history.state?.play && S.rom) { view(S.bench); engine.play(); } else view('welcome');
+}
+async function about(at) {
+  const box = $('#about'), all = catalogue(S.index), g = all.find(g => g.packs.some(p => link(p) === at)), p = g?.packs.find(p => link(p) === at), back = h('a', { class: 'back', href: './', onclick: e => { e.preventDefault(); history.pushState(null, '', location.pathname + location.search); route(); scrollTo(0, 0); } }, 'All games');
+  if (!p) return box.replaceChildren(h('div', { class: 'top' }, back, h('p', { role: 'status' }, !S.listed ? 'Loading...' : all.length ? 'This remaster is not in the list, or not any more.' : 'The list can\'t be reached right now.')));
+  if (box.dataset.id === at + p.version) return; box.dataset.id = at + p.version; document.title = `${p.name}: Remasters`;
+  const v = p.votes || { up: 0, down: 0 }, n = v.up + v.down, facts = [`by ${p.author}`, `version ${p.version}`, `${p.coverage || 0}% finished`, n ? `liked by ${v.up} of ${n}` : null, p.licence].filter(Boolean), more = g.packs.filter(q => q !== p);
+  const body = h('div', { class: 'readme' }, h('p', { role: 'status' }, 'Loading the description...')), mine = () => S.rom && p.roms.some(r => r.sha256 === S.rom.sha), go = () => h('div', { class: 'row' }, mine() ? h('button', { class: 'main', onclick: resume }, 'Back to the game') : start({ ...g, roms: p.roms }, p, p.id), isDemo(g) ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : find(g), p.discussion ? h('a', { href: p.discussion, target: '_blank', rel: 'noopener' }, 'Rate on GitHub') : null);
+  box.replaceChildren(h('div', { class: 'top' }, back, h('div', { class: 'what' }, h('p', { class: 'title' }, p.name), h('p', {}, `For ${g.title}, ` + facts.join(', ')), need({ ...g, roms: p.roms }), more.length ? h('p', {}, 'Other remasters of this game: ', more.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])) : null), go()), body);
+  const plain = () => { const t = box.querySelector('.title'); t.replaceWith(h('h1', { class: 'title' }, p.name)); return h('div', { class: 'readme' }, p.about ? h('p', {}, p.about) : null, p.addon ? h('p', {}, `It adds: ${p.addon}.`) : null); };
+  let show; try { const t = await findReadme(p.base); if (t) { show = await readme(t, { base: p.base, code: `${CONFIG.packsUrl}/blob/HEAD/${p.path}` }); box.append(h('div', { class: 'end' }, go())); } else show = plain(); } catch (e) { show = plain(); show.append(h('p', { class: 'fine' }, e.message)); box.dataset.id = ''; }
+  body.replaceWith(show);
+}
+const resume = () => { view('play'); engine.play(); };
+addEventListener('popstate', route); addEventListener('hashchange', route);
 
 /* opening ------------------------------------------------------------------ */
 async function openRom(name, bytes) {
@@ -39,6 +65,7 @@ async function openRom(name, bytes) {
   if (rom.length > 32 << 20) throw new Error('This ROM is larger than 32 MB.');
   $('#boot').textContent = 'Starting...'; await boot(); $('#boot').textContent = '';
   await keepSram(); S.rom = { bytes: rom, sha: await sha256(rom), title: info.title || f.name.replace(/\.[^.]+$/, ''), info, file: f.name };
+  if (S.view === 'about') S.bench = 'play';
   view(S.view === 'studio' ? 'studio' : 'play'); setMode('classic'); await engine.setPacks([]); S.stack = []; await engine.start(rom); S.on.clear(); tellCheats();
   const mem = S.mem = await db.get('games', S.rom.sha) || {}; if (mem.sram) await engine.call('setSram', { data: mem.sram });
   if (phone) { leave(); enter(); } $('#game-name').textContent = S.rom.title; $('#load').disabled = !await db.get('states', S.rom.sha);
@@ -48,9 +75,10 @@ async function openRom(name, bytes) {
   if (!phone) await studio.open(S.rom);
   // What was chosen by hand stays. Otherwise the best rated one for this ROM starts by itself.
   const fits = S.options.filter(o => o.exact), top = fits.find(o => !o.mine) || fits[0]; let pick = (mem.stack || []).map(id => S.options.find(o => o.id === id)).filter(Boolean); const chosen = pick.length > 0;
-  if (!chosen && top) pick = [top]; else if (chosen && !pick[0].mine && top && !top.mine && top !== pick[0] && top.score > pick[0].score && mem.told !== top.id) { toast(`A higher rated remaster is available: ${top.name}`); remember({ told: top.id }); }
+  const asked = S.want?.pack && fits.find(o => o.id === S.want.pack); // opened from the page of this one
+  if (asked) pick = [asked]; else if (!chosen && top) pick = [top]; else if (chosen && !pick[0].mine && top && !top.mine && top !== pick[0] && top.score > pick[0].score && mem.told !== top.id) { toast(`A higher rated remaster is available: ${top.name}`); remember({ told: top.id }); }
   try { engine.comp.ahead.known = JSON.parse(localStorage['next:' + S.rom.sha.slice(0, 12)] || '{}'); } catch { engine.comp.ahead.known = {}; }
-  S.due = null; if (pick.length && S.view !== 'studio') { await usePacks(pick, { remember: false }); setMode('hd'); if (!chosen && fits.length > 1) toast(`${pick[0].name} is on, the best rated of ${fits.length}. You can choose another one under Remasters.`); } else { S.due = pick; /* when leaving the Studio */ drawSide(); }
+  S.due = null; if (pick.length && S.view !== 'studio') { await usePacks(pick, { remember: !!asked && asked !== top }); setMode('hd'); if (!chosen && !asked && fits.length > 1) toast(`${pick[0].name} is on, the best rated of ${fits.length}. You can choose another one under Remasters.`); } else { S.due = pick; /* when leaving the Studio */ drawSide(); }
   $('#screen').focus();
 }
 const own = (pack, bytes) => ({ id: 'mine:' + pack.json.id, name: pack.json.name, author: pack.json.author, version: pack.json.version, licence: pack.json.licence, style: pack.json.style, coverage: pack.json.coverage, stages: pack.json.stages, cheats: pack.json.cheats, addon: pack.json.addon?.name, exact: pack.json.roms.some(r => r.sha256 === S.rom.sha), mine: true, pack, bytes });
@@ -103,7 +131,7 @@ function drawSide() {
     const i = on.indexOf(o), v = o.votes || { up: 0, down: 0 }, n = v.up + v.down;
     return h('article', { class: 'pack' + (i >= 0 ? ' on' : '') },
       h('h3', {}, o.name), h('p', {}, `by ${o.author}`, o.mine ? ', opened from your device' : ''),
-      o.about ? h('p', { class: 'fine' }, o.about) : null,
+      o.about ? h('p', { class: 'fine' }, o.about) : null, o.path ? h('p', {}, h('a', { href: link(o), target: '_blank' }, 'Read more')) : null,
       h('dl', {}, h('div', {}, h('dt', {}, 'Style'), h('dd', {}, o.style || 'Not stated')), h('div', {}, h('dt', {}, 'Finished'), h('dd', {}, `${o.coverage || 0}%`)), o.addon ? h('div', {}, h('dt', {}, 'Adds'), h('dd', {}, o.exact ? o.addon : `${o.addon}, with the exact version only`)) : null, o.mine ? null : h('div', {}, h('dt', {}, 'Liked by'), h('dd', {}, n ? `${v.up} of ${n}` : 'no votes yet'))),
       o.exact ? null : h('p', { class: 'fine' }, 'Made for another revision of this game. Most art should fit; a few things may stay original.'),
       h('div', { class: 'row' },
@@ -128,23 +156,26 @@ function drawSide() {
 function view(v) {
   if (v === 'studio' && phone) return toast('The Studio needs a computer. You can play here.');
   if (v === 'studio' && !S.rom) return toast('Open a game first, then you can remaster it.');
-  const was = S.view; S.view = v; document.body.dataset.view = v; $('#welcome').hidden = $('#games').hidden = v !== 'welcome'; $('#bench').hidden = v === 'welcome'; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
-  $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio'); $('#guide').target = v === 'welcome' ? '' : '_blank'; /* a game that is open stays open */
+  const was = S.view, last = S.bench, page = v === 'welcome' || v === 'about'; if (!page) S.bench = v; // the last one with the game in it
+  if (was === 'about' && v !== 'about') { if (!page && location.hash.startsWith(HASH)) history.pushState({ play: 1 }, '', location.pathname + location.search); /* the back button leads there again */ S.at = null; document.title = TITLE; $('#about').dataset.id = ''; }
+  S.view = v; engine.input.enabled = !page; /* the arrow keys scroll there */ document.body.dataset.view = v; $('#welcome').hidden = $('#games').hidden = v !== 'welcome'; $('#about').hidden = v !== 'about'; $('#bench').hidden = page; $('#side-play').hidden = v !== 'play'; $('#side-studio').hidden = v !== 'studio';
+  $('#tab-play').setAttribute('aria-pressed', v !== 'studio'); $('#tab-studio').setAttribute('aria-pressed', v === 'studio'); studio.active(v === 'studio'); $('#guide').target = page && !S.rom ? '' : '_blank'; /* a game that is open stays open */
   const due = v === 'play' && !S.stack.length && S.due?.length ? S.due : null; if (v === 'play') S.due = null;
-  if ((was === 'studio') !== (v === 'studio') && was !== 'welcome') guard(async () => { await usePacks(due || S.stack, { quiet: !due, remember: false }); if (due) setMode('hd'); })(); else drawSide();
+  if (!page && last && (last === 'studio') !== (v === 'studio')) guard(async () => { await usePacks(due || S.stack, { quiet: !due, remember: false }); if (due) setMode('hd'); })(); else drawSide();
 }
 const choose = guard(async () => openFiles(await pickFile('.bin,.md,.gen,.smd,.zip,.json,.addon')));
 $('#open').onclick = $('#open-top').onclick = choose;
-$('#demo').onclick = guard(async () => { $('#boot').textContent = 'Loading the demo...'; const r = await fetch('demo/dragons-castle.bin'); if (!r.ok) throw new Error('The demo could not be loaded.'); await openRom('dragons-castle.bin', new Uint8Array(await r.arrayBuffer())); });
-$('#tab-play').onclick = () => S.rom ? view('play') : null; $('#tab-studio').onclick = () => view('studio');
+async function demo() { $('#boot').textContent = 'Loading the demo...'; const r = await fetch('demo/dragons-castle.bin'); if (!r.ok) throw new Error('The demo could not be loaded.'); await openRom('dragons-castle.bin', new Uint8Array(await r.arrayBuffer())); }
+$('#demo').onclick = guard(demo);
+$('#tab-play').onclick = () => !S.rom ? null : S.view === 'about' || S.view === 'welcome' ? resume() : view('play'); $('#tab-studio').onclick = () => view('studio');
 $('#lever').onclick = e => { const m = e.target.dataset.mode; if (m) setMode(m); };
 $('#lever').onkeydown = e => { const l = ['classic', 'split', 'hd'], d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const m = l[(l.indexOf(S.mode) + d + 3) % 3]; setMode(m); $(`#lever [data-mode=${m}]`).focus(); };
 $('#pause').onclick = () => engine.toggle(); $('#reset').onclick = guard(() => engine.reset());
 $('#save').onclick = guard(async () => { await db.put('states', S.rom.sha, await engine.saveState()); $('#load').disabled = false; toast('Saved. Load brings you back here.'); });
 $('#load').onclick = guard(async () => { const s = await db.get('states', S.rom.sha); if (s) { await engine.loadState(s.state ? s : { state: s }); await useCheats(cheats()); } });
 $('#volume').oninput = e => { engine.setVolume(e.target.value / 100); try { localStorage.volume = e.target.value; } catch { } };
-$('#smooth').onchange = e => { engine.smooth = e.target.checked; keep('smooth', e.target.checked ? '1' : '0'); };
-$('#soft').onchange = e => { engine.soft = e.target.checked; engine.fit(); keep('soft', e.target.checked ? '1' : '0'); engine.refresh(); };
+$('#smooth').onchange = e => { engine.choose('smooth', e.target.checked); keep('smooth', e.target.checked ? '2' : '0'); };
+$('#soft').onchange = e => { engine.choose('soft', e.target.checked); keep('soft', e.target.checked ? '2' : '0'); engine.refresh(); };
 for (const o of document.querySelectorAll('.opts')) { addEventListener('click', e => { if (o.open && !e.composedPath().includes(o)) o.open = false; }); o.addEventListener('toggle', () => { const a = document.activeElement; if (!o.open && o.contains(a) && a.tagName !== 'SUMMARY') $('#screen').focus({ preventScroll: true }); /* so that the keys play again */ }); }
 /* The stages of this game: from its remasters, from its starter or from your own project, whichever knows the most.
    What an add-on brings comes after them. Some add-ons are there in HD only. */
@@ -177,7 +208,7 @@ function drawCheats(box) {
     h('button', { type: 'button', onclick: e => { form.hidden = false; e.target.hidden = true; form.querySelector('input').focus({ preventScroll: true }); form.scrollIntoView({ block: 'nearest' }); } }, 'Add a code'), form);
 }
 $('#cheats').ontoggle = () => { if ($('#cheats').open) drawCheats($('#cheats div')); };
-$('#air').onchange = e => { engine.airy = e.target.checked; keep('air', e.target.checked ? '1' : '0'); engine.refresh(); };
+$('#air').onchange = e => { engine.choose('air', e.target.checked); keep('air', e.target.checked ? '2' : '0'); engine.refresh(); };
 $('#boost').onchange = e => { engine.boost = e.target.checked; keep('boost', e.target.checked ? '1' : '0'); engine.tellSpeed(); };
 // a small sign beside the volume (in the bar, on a phone) while the remaster runs the console faster than it was
 engine.addEventListener('speed', ({ detail: v }) => { for (const s of document.querySelectorAll('.fast')) { s.hidden = v === 1; s.textContent = s.closest('#bar') ? `${v}x` : `CPU ${v}x`; s.title = `The processor of the console runs ${v} times as fast, so that busy scenes don't slow down. Only in HD and Compare. You can switch it off under HD options: Less slowdown.`; } });
@@ -207,12 +238,12 @@ if (phone) { addEventListener('popstate', leave); $('#screen').addEventListener(
 engine.addEventListener('state', () => { $('#pause').textContent = engine.running ? 'Pause' : 'Play'; });
 engine.addEventListener('size', ({ detail: { w, h: hh } }) => { const a = engine.area.layout(w, hh), s = $('#screen').style; s.setProperty('--ar', a.ratio); $('#desk').style.setProperty('--ar', a.ratio); s.setProperty('--cx', a.x + '%'); s.setProperty('--cy', a.y + '%'); s.setProperty('--cw', a.w + '%'); s.setProperty('--ch', a.h + '%'); const k = $('#pick'); if (k.width !== w || k.height !== hh) { k.width = w; k.height = hh; } });
 engine.addEventListener('stage', () => { try { if (S.rom) localStorage['next:' + S.rom.sha.slice(0, 12)] = JSON.stringify(engine.comp.ahead.known); } catch { } });
-engine.addEventListener('slower', () => phone || toast('This device is a bit slow for full HD, so the picture is now drawn at half the detail.'));
+engine.addEventListener('slower', () => phone || toast('This device is a bit slow for full HD, so the picture is now drawn with less detail.'));
 engine.addEventListener('blocky', () => { $('#soft').checked = false; toast('This device is a bit slow for smooth pixels, so they are off now. You can switch them on again.'); });
 engine.addEventListener('jumpy', () => { $('#smooth').checked = false; toast('This device is a bit slow for smooth motion, so it is off now. You can switch it on again.'); }); // not remembered: next time it may do
 engine.addEventListener('bare', () => { $('#air').checked = false; toast('This device is a bit slow for the atmosphere of this remaster, so it is off now. You can switch it on again.'); });
 engine.addEventListener('trouble', e => toast(e.detail, true));
-addEventListener('keydown', e => { if (!S.rom || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });
+addEventListener('keydown', e => { if (!S.rom || S.view === 'about' || S.view === 'welcome' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { S.auto = engine.running; engine.stop(); keepSram(); } else if (S.auto) engine.play(); });
 engine.input.bind($('#pad'));
 const split = $('#split'), at = x => { const v = Math.max(0, Math.min(100, x)); $('#screen').style.setProperty('--x', v + '%'); split.setAttribute('aria-valuenow', Math.round(v)); };
@@ -223,5 +254,6 @@ let depth = 0; const files = e => e.dataTransfer?.types.includes('Files');
 addEventListener('dragenter', e => { if (files(e)) { depth++; $('#drop').hidden = S.view === 'studio'; } }); addEventListener('dragleave', e => { if (files(e) && --depth <= 0) { depth = 0; $('#drop').hidden = true; } }); addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
 addEventListener('drop', guard(async e => { depth = 0; $('#drop').hidden = true; if (e.defaultPrevented || !files(e)) return; e.preventDefault(); await openFiles([...e.dataTransfer.files]); }));
 try { const v = localStorage.volume; if (v) { $('#volume').value = v; engine.volume = v / 100; } } catch { }
-$('#soft').checked = engine.soft = saved('soft', '1') === '1'; $('#smooth').checked = engine.smooth = saved('smooth', '1') === '1'; $('#boost').checked = engine.boost = saved('boost', '1') === '1'; $('#air').checked = engine.airy = saved('air', '1') === '1';
+for (const k of ['soft', 'smooth', 'air']) { const v = saved(k, '1'); engine.choose(k, $('#' + k).checked = v !== '0', v === '2'); } /* 2: switched on by hand, so it stays on */ $('#boost').checked = engine.boost = saved('boost', '1') === '1';
+if (location.hash.startsWith(HASH)) route();
 window.remasters = { engine, studio, state: S, openRom, usePacks, setMode, view };

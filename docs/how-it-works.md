@@ -44,7 +44,8 @@ Whatever has no painted art yet is enlarged with clean lines instead of blocks, 
 - **First at its own size.** The layers A, B and the window go into one small texture, all original sprites into another. That costs next to nothing, and saves looking up tiles again and again.
 - **Then the lines.** For every pixel on the screen, `redraw` in `compositor.js` looks at the 5 by 5 original pixels around it. Where the colours show that a line runs across a corner, that corner gets the colour from the other side, along a line of 45 degrees or a flatter or steeper one. Colours that are nearly the same flow into each other. Spots where all nine nearest pixels are equal are skipped.
 - **It fits in.** This happens while drawing, not to the finished picture. So smooth motion, line scrolling, priorities and HD art on top work as before, and it needs no preparation per game. A sprite also looks at the sprites next to it, because large things are made of several.
-- **Classic never does this.** A slow device switches it off by itself, before it lowers the detail of painted art.
+- **Only where it matters.** Before the picture is drawn, every pixel of the layers gets a mark that tells whether it looks like all of its neighbours. Most do, and those are copied as they are.
+- **Classic never does this.** For slow devices, see [Slow devices](#slow-devices).
 
 ## Smooth motion
 
@@ -55,7 +56,20 @@ Many games move things every second or third frame only. Xenon 2 does it every t
 - **Who is who.** Things that look the same are easily mixed up: the balls of a worm in Xenon 2 are 4 pixels apart and move 5, so each lands next to the old place of another one. So `match` lines up the whole lists of two frames: sprites keep their order, go on the way and in the rhythm they went, and rarely appear or vanish in the middle of the screen. For games that shuffle their sprites on every frame it takes the nearest ones. Something that appears, or moves more than 32 pixels, is not smoothed.
 - **Poses.** They change as in the original. When a new pose has another size or hangs at another place, the move after it tells whether the thing really turned. An object goes as one, the way most of it goes by size, and small parts that ride on something much larger, like flickering flames under a ship, go exactly along with it.
 - **Drawing.** Sprites and HD pictures are shifted, effects follow the smoothed place, and each line of a layer is read a bit further on. At the edge of the screen that repeats a line for one or two frames.
-- **Off by itself.** Games that move everything on every frame need none of this, and then it looks ahead only now and then. On a device that is too slow it switches itself off. A paused picture and Classic show everything in its exact place.
+- **Off by itself.** Games that move everything on every frame need none of this, and then it looks ahead only now and then. When looking ahead takes too long (a median above 10 ms), it looks 4 frames ahead instead of 6, and then 3. Nearly everything still moves the same. A paused picture and Classic show everything in its exact place.
+
+## Slow devices
+
+The detail follows the size of the game on the screen: `fit` in `app/engine.js` never draws more pixels than the screen shows, and does it again when the window changes. When the device still can't keep up, `app/pace.js` changes one thing at a time:
+
+1. Less detail: 4 pixels for one of the game, then 3.
+2. The light version of the atmosphere: fewer small stars, no glitter, softer clouds.
+3. Detail 2.
+4. Only when it stays below about 34 pictures a second: smooth pixels, the atmosphere and smooth motion go off, in this order.
+
+- **What the player switched on again stays on**, also on the next visit.
+- **A test comes first.** Before every change it leaves the drawing out for twelve frames. If it is just as slow without it, the drawing isn't the reason: a screen or a battery saver that does 30 pictures a second, or a computer that is busy. Then nothing changes.
+- **Loading doesn't count.** After starting, a new stage, another size of the window or a change, it waits before it judges again.
 
 ## Known limits
 
@@ -82,7 +96,8 @@ In the Studio (`app/studio/effectpanel.js`), an effect remembers its frames by w
 - The shadow is the shape of the near layer at the size of the game, blurred in two passes.
 - Light is added up on a grid of 40 by 30 from the particles of the effects, and blurred. That takes a small part of a millisecond.
 - Lightning lights up its surroundings once per bolt and evenly, at least a second apart. Only the thin line flickers. Please keep it that way: fast flashes over a large area can cause seizures.
-- Remasters without an atmosphere use a shader without any of this. Phones get a lighter version, and so do computers that can't keep up. If that isn't enough, it goes off by itself (`tick` in `engine.js`), except in the Studio.
+- Remasters without an atmosphere use a shader without any of this. Phones get a lighter version, and so do computers that can't keep up. If that isn't enough, it goes off by itself (see [Slow devices](#slow-devices)), except in the Studio.
+- What is soft by nature (clouds, fog, beams, shadow and light) is drawn at half the detail first (`VEIL_FS`), and laid over the sharp picture. Stars, lightning, specks and glitter are sharp.
 
 ## Phones
 

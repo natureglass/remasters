@@ -129,27 +129,48 @@ void main() { ivec2 q = ivec2(gl_FragCoord.xy); float s = 0.0, n = 0.0;
     s += w * (uDown ? texelFetch(tHalf, p, 0).r : (texelFetch(tLayers, p * 2, 0).a + texelFetch(tLayers, p * 2 + 1, 0).a) * 0.5); n += w; }
   o = vec4(s / n); }`;
 
-export const AIR_FS = `
-uniform vec4 uAir; uniform vec2 uFree; uniform bool uLite; uniform sampler2D tNoise, tShade; uniform highp sampler2D tLight;
-uniform vec2 uSky; uniform vec3 uSkyC[3]; uniform vec4 uSkyAt; uniform vec2 uStarAt[3]; uniform vec4 uPlanet; uniform vec3 uPlanetC[2];
-uniform vec2 uFog; uniform vec3 uFogC; uniform vec4 uFogAt; uniform vec3 uBeam, uBeamC; uniform vec4 uSpeck; uniform vec3 uSpeckC; uniform vec2 uSpeckAt[3];
-uniform float uGlit, uShadow, uFlash, uLine; uniform vec2 uNearAt, uLight; uniform int uBolts; uniform vec4 uBolt[${BOLTS}]; uniform float uBoltW[${BOLTS}]; uniform vec3 uBoltC; uniform vec4 uBoltBox;
+// What both halves of the drawing know: numbers that look random, and how to pack a soft colour in 8 bits without steps.
+const BASE = `
+uniform vec4 uAir; uniform vec2 uFree; uniform bool uLite; uniform float uShadow; uniform vec2 uLight;
+uniform vec2 uSky; uniform vec2 uFog; uniform vec3 uBeam; uniform vec4 uPlanet;
 uint mixed(uint h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; return h ^ (h >> 16); }
-vec4 dice(ivec2 c, uint seed) { uint h = mixed(uint(c.x & ${ROUND - 1}) * 374761393u + uint(c.y & ${ROUND - 1}) * 668265263u + seed * 974634777u); return vec4(h & 255u, (h >> 8) & 255u, (h >> 16) & 255u, h >> 24) / 255.0; }
+float grain() { return (float(mixed(uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u) & 255u) / 255.0 - 0.5) / 255.0; }`;
+
+// The soft part, at half the detail. A: clouds, and fog in the middle. B: light, and shadow. C: fog in front, beams, and
+// the bands of the planet. The colours are square roots, which gives the dark ones more steps.
+export const VEIL_FS = `
+precision highp float; precision highp int; in vec2 vP; layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB; layout(location = 2) out vec4 oC;
+uniform vec2 uSize; uniform sampler2D tNoise, tShade; uniform highp sampler2D tLight; uniform vec3 uSkyC[3]; uniform vec4 uSkyAt, uFogAt;` + BASE + `
 vec4 clouds(vec2 p) { return (texture(tNoise, p / ${SPAN}.0) - 0.5) * 6.0; }
+float rays(vec2 p) { float a = atan(p.x - uBeam.y, p.y + 105.0), t = uBeam.z, s = sin(a * 34.0 + 0.66 * t) + sin(a * 61.0 - 0.93 * t + 2.0) + sin(a * 17.0 + 0.39 * t + 4.0); return smoothstep(0.2, 2.6, s) * max(0.0, 1.0 - p.y / uSize.y * 0.72) * (0.78 + 0.10 * clouds(p + vec2(t * 2.0, t)).b); }
+vec3 shine(vec2 p) { vec2 q = clamp(p / ${CELL}.0 - 0.5, vec2(0.0), vec2(${GW - 1}.0, ${GH - 1}.0)); ivec2 i = ivec2(floor(q)), j = min(i + 1, ivec2(${GW - 1}, ${GH - 1})); vec2 f = q - vec2(i); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(texelFetch(tLight, i, 0).rgb, texelFetch(tLight, ivec2(j.x, i.y), 0).rgb, f.x), mix(texelFetch(tLight, ivec2(i.x, j.y), 0).rgb, texelFetch(tLight, j, 0).rgb, f.x), f.y); }
+void main() {
+  vec2 p = vP; vec3 c = vec3(0.0), l = vec3(0.0); float fog = 0.0, front = 0.0, ray = 0.0, dark = 0.0, band = 0.5;
+  if (uSky.x > 0.0) { float a = smoothstep(-0.5, 2.3, clouds(p + uSkyAt.xy).r), b = smoothstep(-0.3, 2.4, clouds(p * 0.8 + uSkyAt.zw + 97.0).g); c = a * uSkyC[0] * 0.62 + b * uSkyC[1] * 0.55 + a * b * uSkyC[2] * 0.6; }
+  if (uPlanet.w > 0.5) band = clouds(p * 0.7 - uPlanet.xy * 0.7 + vec2(uAir.z * 0.8, 40.0)).b / 6.0 + 0.5;
+  if (uFog.x > 0.0) fog = smoothstep(-0.7, 2.1, clouds(p + uFogAt.xy).r); if (uFog.y > 0.0) front = smoothstep(0.0, 2.8, clouds(p * 0.9 + uFogAt.zw + 211.0).b);
+  if (uBeam.x > 0.0) ray = rays(p); if (uLight.y > 0.0) l = shine(p); if (uShadow > 0.0) dark = texture(tShade, (p - vec2(3.5, 5.5) + vec2(16.0, 0.0)) / vec2(352.0, 240.0)).r;
+  float g = grain(); oA = vec4(sqrt(c * 0.5), fog) + g; oB = vec4(sqrt(l * 0.25), dark) + g; oC = vec4(front, ray * 0.7, band, 1.0) + g;
+}`;
+
+export const AIR_FS = BASE + `
+uniform sampler2D tVeilA, tVeilB, tVeilC;
+uniform vec2 uStarAt[3]; uniform vec3 uPlanetC[2]; uniform vec3 uFogC, uBeamC; uniform vec4 uSpeck; uniform vec3 uSpeckC; uniform vec2 uSpeckAt[3];
+uniform float uGlit, uFlash, uLine; uniform vec2 uNearAt; uniform int uBolts; uniform vec4 uBolt[${BOLTS}]; uniform float uBoltW[${BOLTS}]; uniform vec3 uBoltC; uniform vec4 uBoltBox;
+vec4 dice(ivec2 c, uint seed) { uint h = mixed(uint(c.x & ${ROUND - 1}) * 374761393u + uint(c.y & ${ROUND - 1}) * 668265263u + seed * 974634777u); return vec4(h & 255u, (h >> 8) & 255u, (h >> 16) & 255u, h >> 24) / 255.0; }
 vec3 starry(vec2 p) {
   vec3 s = vec3(0.0); float t = uAir.z; float cells[3] = float[3](${STARS.map(v => v.toFixed(1)).join()});
   for (int i = uLite ? 1 : 0; i < 3; i++) { vec2 q = p + uStarAt[i]; float n = cells[i]; ivec2 c = ivec2(floor(q / n)); vec4 h = dice(c, uint(i) + 11u); if (h.w > 0.72 * min(uSky.y, 1.3)) continue;
     vec2 d = q - (vec2(c) + 0.12 + 0.76 * h.xy) * n; float r = (i == 0 ? 0.30 : i == 1 ? 0.42 : 0.6) * (0.75 + 0.5 * h.z); s += exp(-dot(d, d) / (r * r)) * (i == 0 ? 0.5 : i == 1 ? 0.8 : 1.0) * (0.78 + 0.22 * sin(t * (1.0 + 3.0 * h.x) + h.y * 6.3)) * mix(vec3(0.74, 0.83, 1.0), vec3(1.0, 0.9, 0.78), step(0.6, h.z)); }
   return s;
 }
-vec3 space(vec2 p) {
-  vec3 c = vec3(0.0);
-  if (uSky.x > 0.0) { float a = smoothstep(-0.5, 2.3, clouds(p + uSkyAt.xy).r), b = smoothstep(-0.3, 2.4, clouds(p * 0.8 + uSkyAt.zw + 97.0).g); c = (a * uSkyC[0] * 0.62 + b * uSkyC[1] * 0.55 + a * b * uSkyC[2] * 0.6) * uSky.x * (1.0 + 0.7 * uFlash); }
+vec3 space(vec2 p, vec3 sky, float band) {
+  vec3 c = sky * uSky.x * (1.0 + 0.7 * uFlash);
   if (uSky.y > 0.0) c += starry(p);
   if (uPlanet.w > 0.5) {
     vec2 u = (p - uPlanet.xy) / uPlanet.z; float q = dot(u, u), l = sqrt(q);
-    if (l < 1.9) { float z = sqrt(max(0.0, 1.0 - q)), lit = clamp(-0.72 * u.x - 0.45 * u.y + 0.42 * z, 0.0, 1.0), w = 0.5 + 0.5 * sin(u.y * 11.0 + clouds(p * 0.7 - uPlanet.xy * 0.7 + vec2(uAir.z * 0.8, 40.0)).b * 0.8), e = 1.6 / (uPlanet.z * 4.0);
+    if (l < 1.9) { float z = sqrt(max(0.0, 1.0 - q)), lit = clamp(-0.72 * u.x - 0.45 * u.y + 0.42 * z, 0.0, 1.0), w = 0.5 + 0.5 * sin(u.y * 11.0 + band * 0.8), e = 1.6 / (uPlanet.z * 4.0);
       c = mix(c, mix(uPlanetC[0], uPlanetC[1], w) * pow(lit, 0.8) * 0.62, 1.0 - smoothstep(1.0 - e, 1.0 + e, l)); if (l > 1.0) c += exp(-(l - 1.0) * 16.0) * clamp(-0.75 * u.x - 0.5 * u.y + 0.25, 0.0, 1.0) * mix(uPlanetC[0], vec3(0.35, 0.55, 1.0), 0.6) * 0.55; }
   }
   if (uFlash > 0.0 && p.x > uBoltBox.x && p.x < uBoltBox.y && p.y < uBoltBox.z) {
@@ -171,9 +192,6 @@ vec3 floating(vec2 p) {
   }
   return (uSpeckC * sum + mix(uSpeckC, vec3(1.0), 0.6) * hot) * min(uSpeck.y, 1.6);
 }
-float rays(vec2 p) { float a = atan(p.x - uBeam.y, p.y + 105.0), t = uBeam.z, s = sin(a * 34.0 + 0.66 * t) + sin(a * 61.0 - 0.93 * t + 2.0) + sin(a * 17.0 + 0.39 * t + 4.0); return smoothstep(0.2, 2.6, s) * max(0.0, 1.0 - p.y / uSize.y * 0.72) * (0.78 + 0.10 * clouds(p + vec2(t * 2.0, t)).b) * uBeam.x; }
-vec3 shine(vec2 p) { vec2 q = clamp(p / ${CELL}.0 - 0.5, vec2(0.0), vec2(${GW - 1}.0, ${GH - 1}.0)); ivec2 i = ivec2(floor(q)), j = min(i + 1, ivec2(${GW - 1}, ${GH - 1})); vec2 f = q - vec2(i); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(texelFetch(tLight, i, 0).rgb, texelFetch(tLight, ivec2(j.x, i.y), 0).rgb, f.x), mix(texelFetch(tLight, ivec2(i.x, j.y), 0).rgb, texelFetch(tLight, j, 0).rgb, f.x), f.y) * uLight.y; }
 // Bright places of the scenery that flash up now and then. at: the same place on the scenery
 float sparkle(vec2 p, vec2 to) {
   vec2 q = p + uNearAt; ivec2 c = ivec2(floor(q / 24.0)); vec4 g = dice(c, 91u); float k = pow(max(0.0, sin(uAir.z * (1.1 + 1.3 * g.x) + g.y * 6.3)), 12.0) * uGlit; if (k < 0.02) return 0.0;
@@ -181,20 +199,24 @@ float sparkle(vec2 p, vec2 to) {
     if (dot(l, vec3(0.3, 0.45, 0.25)) > 0.66) { vec2 d = abs(p - vec2(S) - 0.5 - to); float L = 5.0 * k + 1.0, a = max(0.0, 1.0 - d.x / L), b = max(0.0, 1.0 - d.y / L); return k * min(1.0, a * a * (1.0 - smoothstep(0.1, 0.5, d.y)) + b * b * (1.0 - smoothstep(0.1, 0.5, d.x)) + exp(-dot(d, d) * 0.9)); } }
   return 0.0;
 }
-struct Air { vec3 mid, all; float fog, front, shade; vec3 lamp; };
 // back, b and a: the empty background, the far layer and the near one. s: the sprites
 void air(vec2 p, inout vec3 back, inout vec4 b, inout vec4 a, inout vec4 s) {
   if (uAir.x <= 0.0 || p.y < uFree.x || p.y >= uSize.y - uFree.y) return; float dim = uAir.y, on = uAir.x; vec2 to = uWay ? texelFetch(tWay, ivec2(0, int(p.y)), 0).xy : vec2(0.0);
-  vec3 k = back, lamp = vec3(1.0); vec4 B = b, A = a; float near = max(back.r, max(back.g, back.b)), open = 1.0 - smoothstep(0.08, 0.3, near);
-  if (a.a < 1.0 && b.a < 1.0 && open > 0.0) k += space(p) * dim * open;
-  if (uLight.x < 1.0 || uLight.y > 0.0) { vec3 L = shine(p); B.rgb *= uLight.x + 0.06 + L * 1.25; B.rgb += L * 0.035 * b.a; A.rgb *= uLight.x + 0.08 + L * 1.35; k += L * 0.055 * open; }
+  // the soft part: see VEIL_FS. The shadow and the light on the scenery go along with it
+  vec2 at = vec2(p.x, uSize.y - p.y) / uSize; vec4 vA = vec4(0.0), vB = vec4(0.0), vC = vec4(0.0);
+  vec3 k = back; vec4 B = b, A = a; float near = max(back.r, max(back.g, back.b)), open = 1.0 - smoothstep(0.08, 0.3, near);
+  bool seen = a.a < 1.0, deep = seen && b.a < 1.0 && open > 0.0; // each picture is only read where it shows
+  if (deep && uSky.x > 0.0 || seen && uFog.x > 0.0) vA = texture(tVeilA, at); if (uLight.y > 0.0 || seen && uShadow > 0.0 && !uWay) vB = texture(tVeilB, at);
+  if (uBeam.x > 0.0 || uFog.y > 0.0 || deep && uPlanet.w > 0.5) vC = texture(tVeilC, at);
+  if (deep) k += space(p, vA.rgb * vA.rgb * 2.0, (vC.b - 0.5) * 6.0) * dim * open;
+  if (uLight.x < 1.0 || uLight.y > 0.0) { vec3 L = vB.rgb * vB.rgb * 4.0 * uLight.y; B.rgb *= uLight.x + 0.06 + L * 1.25; B.rgb += L * 0.035 * b.a; A.rgb *= uLight.x + 0.08 + L * 1.35; k += L * 0.055 * open; }
   if (uFlash > 0.0) { B.rgb *= 1.0 + 0.45 * uFlash; A.rgb *= 1.0 + 0.2 * uFlash; }
-  if (uShadow > 0.0 && a.a < 1.0) { float d = 1.0 - uShadow * texture(tShade, (p - to - vec2(3.5, 5.5) + vec2(16.0, 0.0)) / vec2(352.0, 240.0)).r; k *= d; B.rgb *= d; }
-  if (uFog.x > 0.0) { float f = smoothstep(-0.7, 2.1, clouds(p + uFogAt.xy).r) * 0.62 * uFog.x; f = min(f, 0.9); vec3 c = uFogC * 0.62 * dim * (1.0 + 0.5 * uFlash); k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * b.a; }
-  if (uBeam.x > 0.0) { float r = rays(p); vec3 c = uBeamC * r * 0.34 * dim; k += c; B.rgb += c * b.a; A.rgb += c * 0.4 * a.a; }
-  if (uFog.y > 0.0) { float f = min(0.6, smoothstep(0.0, 2.8, clouds(p * 0.9 + uFogAt.zw + 211.0).b) * 0.42 * uFog.y); vec3 c = uFogC * dim; k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * b.a; A.rgb = A.rgb * (1.0 - f) + c * f * a.a; f *= 0.35 * on; s.rgb = s.rgb * (1.0 - f) + c * f * s.a; }
+  if (uShadow > 0.0 && seen) { float d = 1.0 - uShadow * (uWay ? texture(tVeilB, vec2(p.x - to.x, uSize.y - p.y + to.y) / uSize).a : vB.a); k *= d; B.rgb *= d; }
+  if (uFog.x > 0.0) { float f = vA.a * 0.62 * uFog.x; f = min(f, 0.9); vec3 c = uFogC * 0.62 * dim * (1.0 + 0.5 * uFlash); k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * b.a; }
+  if (uBeam.x > 0.0) { float r = vC.g / 0.7 * uBeam.x; vec3 c = uBeamC * r * 0.34 * dim; k += c; B.rgb += c * b.a; A.rgb += c * 0.4 * a.a; }
+  if (uFog.y > 0.0) { float f = min(0.6, vC.r * 0.42 * uFog.y); vec3 c = uFogC * dim; k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * b.a; A.rgb = A.rgb * (1.0 - f) + c * f * a.a; f *= 0.35 * on; s.rgb = s.rgb * (1.0 - f) + c * f * s.a; }
   if (uGlit > 0.0) { float g = sparkle(p, to) * dim; A.rgb += g * a.a; B.rgb += g * 0.5 * b.a; k += g * 0.5; }
   if (uSpeck.y > 0.0) { vec3 c = floating(p) * dim; k += c; B.rgb += c * b.a; A.rgb += c * a.a; }
-  float grain = (float(mixed(uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u) & 255u) / 255.0 - 0.5) / 255.0; k += grain; // no bands in the dark
+  k += grain(); // no bands in the dark
   back = mix(back, k, on); b = mix(b, B, on); a = mix(a, A, on);
 }`;
