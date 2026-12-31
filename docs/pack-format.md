@@ -72,6 +72,36 @@ Particles that go with a sprite: they are drawn by the player and need no pictur
 
 An object that is only there for its effect needs no `hd` in its frames: the game's own sprite stays, or the art of a remaster further down when several are in use. Effects are drawn on the layer of their sprite, so scenery in front stays in front. They follow the frame counter of the game, so they stop when the game does. When there are more than the device can take, the oldest go first.
 
+## atmosphere
+
+What surrounds the game in a stage: drawn by the player between the layers of the game, only in HD, without pictures.
+
+```json
+{
+  "name": "Stage 5",
+  "when": [{ "ram": "096F", "value": 5 }, { "ram": "7E64", "value": 0 }],
+  "sky": { "colors": ["401a6a", "16406e", "6a5aff"], "stars": 0.4, "speed": 2 },
+  "fog": { "color": "6a5a9a", "strength": 0.5, "front": 0.3, "rise": 0.9 },
+  "storm": {}, "shadow": {}
+}
+```
+
+A list. The player takes the first one whose **when** fits (written as for [music](#music)); without `when` it always fits. All conditions in it have to be true, so a second one can leave out a shop. **free** keeps lines clean: `[top, bottom]`. The window layer, where games draw their status panel, stays clean by itself. Every part is optional, and `{}` means: with the usual settings.
+
+| Part | What it does | Settings |
+|---|---|---|
+| `sky` | Clouds and stars where the game leaves its background black | `colors` (first, second, where they meet), `strength` 0 to 2, `stars` 0 to 1.3, `speed` |
+| `planet` | Passes by behind everything | `colors` (colour, bands), `size`, `x`, `y` in pixels of the game, `speed` |
+| `fog` | Between the far layer and the near one | `color`, `strength` 0 to 1.5, `front` (how much of it is also in front) 0 to 1, `speed`, `rise` (0 down, 0.5 sideways, 1 up) |
+| `beams` | Light from above | `color`, `strength` 0 to 2, `from` (x of where they come from), `speed` |
+| `specks` | Small things in the air, behind the sprites | `kind`: `spores`, `fireflies`, `embers`, `dust` or `bubbles`; `color`, `strength`, `size`, `speed` |
+| `storm` | Lightning behind the far layer | `color`, `strength`, `every` (seconds, on average, 1 or more) |
+| `light` | [Effects](#effects) light up the layers around them | `dark` (how dark it is without) 0 to 0.95, `strength` 0 to 3 |
+| `glitter` | The brightest spots of the near layer flash up | `strength` 0 to 1 |
+| `shadow` | The near layer casts a soft shadow on what is behind it | `strength` 0 to 1 |
+
+Fades of the game fade it too. Players can switch it off under HD options. When remasters are stacked, the first one that has an atmosphere counts.
+
 ## scenes
 
 List backgrounds in the order of the game. The player gets the next ones in the list ready before they are needed. The Studio does this by itself.
@@ -118,7 +148,7 @@ The Studio writes this by itself when it found the stages. In the packs repo it 
 "cheats": [{ "name": "Unlimited lives", "codes": ["FF7E54:FF"], "off": ["FF7E54:00"] }, { "name": "Unlimited money", "codes": ["FF0808:0001", "FF080A:869F"] }]
 ```
 
-What the **Cheats** button offers. `codes` are written as in lists for the Action Replay: an address in the work memory of the console, which starts with FF, and what to keep there. Four digits set two bytes, two digits set one. `off` is optional and is written once when the cheat is switched off, for a switch in memory that would otherwise stay on. Codes that change the cartridge, such as those of the Game Genie, don't work.
+What the **Cheats** button offers. `codes` are written as in lists for the Action Replay: an address and what to keep there. An address that starts with FF is in the work memory of the console. A lower one is in the cartridge, which is as it was again as soon as the cheat is off. Four digits set two bytes, two digits set one. `off` is optional and is written once when the cheat is switched off, for a switch in memory that would otherwise stay on. Codes of the Game Genie are written differently and don't work.
 
 Under Finish in the Studio you choose which ones go along. The packs repo also has a list for each game, as `cheats/<game>.json`, for everyone who plays it, with or without a remaster: `{ "game": "...", "roms": [{ "label": "...", "sha256": "..." }], "cheats": [...] }`. Codes only fit one version of a game, so another version needs a file of its own.
 

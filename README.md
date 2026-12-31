@@ -11,6 +11,7 @@ Play your own Mega Drive (Genesis) games in the browser and switch between the o
 - **Good in every game.** What nobody painted yet is drawn with clean lines instead of blocks, and moves smoothly. Classic stays exactly as it was.
 - **Several remasters per game.** Pick one, or stack them so one fills the gaps of another.
 - **Effects.** Explosions, trails, flames and glows made of particles, tied to the game's own sprites. You set them up in the Studio with sliders, while the game repeats the moment. They work without any painted art.
+- **Atmosphere.** A living sky, fog, beams of light, lightning, shadows, and shots that light up their surroundings: for every stage its own, set up in the Studio with sliders. In HD only, and players can switch it off.
 - **Made for phones too.** A dark player with a controller on the screen, after the original pad: eight directions, A B C and Start, with X Y Z for games that use them. The Studio needs a computer.
 - **A Studio that explores for you.** It plays the game by itself, finds characters, animations and levels, and shows how much of the game that is. Or play yourself: everything that comes by is collected.
 - **Paint the parts that matter first.** Everything comes on square sheets, the most visible ones first, with ready prompts for image generators such as Nano Banana. Drop the results back in any order: each sheet has a code in its name. Add in-between pictures for smoother animation, and new music.

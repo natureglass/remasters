@@ -10,16 +10,17 @@ import { checkStarter, checkGrown, grownBy, joinRom, readAddon, hdOnly } from '.
 import { Exploring } from './explorepanel.js';
 import { Painting } from './paintpanel.js';
 import { Effecting } from './effectpanel.js';
+import { Airing } from './airpanel.js';
 import { CONFIG } from '../config.js';
 import { CHANNELS, SPEEDS, openPackZip, openPackUrl } from '../hd/pack.js';
 
 const STEPS = [['explore', 'Explore'], ['sheets', 'Paint'], ['music', 'Music'], ['pack', 'Finish']];
-const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effects'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
+const PARTS = [['sheets', 'Sheets'], ['objects', 'Objects'], ['effects', 'Effects'], ['air', 'Atmosphere'], ['scenes', 'Backgrounds'], ['tiles', 'Loose tiles']], part = k => PARTS.some(q => q[0] === k); // of the Paint step
 
 export class Studio {
   constructor(engine, { root, refresh, hd, playing }) {
     this.playing = playing; // the remaster that is on in the player
-    this.e = engine; this.hd = hd; this.root = root; this.held = 0; this.refresh = async () => { this.held++; try { await refresh(); } finally { this.held--; } this.tune(); }; /* settings that changed during the loading */ this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
+    this.e = engine; this.hd = hd; this.root = root; this.held = 0; this.refresh = async () => { this.held++; try { await refresh(); } finally { this.held--; } this.tune(); this.tuneAir(); }; /* settings that changed during the loading */ this.step = 'explore'; this.p = null; this.solid = false; this.urls = [];
     engine.addEventListener('frame', () => { if (this.on) this.outline(); });
     engine.addEventListener('loop', () => { if (this.on) this.draw(); }); engine.addEventListener('frame', () => { if (this.on && engine.reel) this.watch(); });
     setInterval(() => { if (this.on && this.p) this.collectPlay()?.catch(e => console.error(e)); }, 4000);
@@ -39,7 +40,7 @@ export class Studio {
   async go(step) { this.setArea(false); if (step !== 'pack') this.e.trial = 1; this.e.unloop(); this.adding = null; if (part(step) && this.run) { if (!confirm('This round of exploring isn\'t finished. Stop it? What it found so far is not kept.')) return; this.run.close(); this.run = null; } this.step = step; this.draw(); this.outline(); this.fetchOfficial(); this.findBars(); this.sortNow(); }
   // what was played gets its place as soon as the game is paused, on the pages that show it
   sortNow() { if (this.on && this.p && part(this.step) && !this.e.running) this.gather()?.catch(e => { console.error(e); toast(e.message || String(e), true); }); }
-  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length || pack.json.area || pack.json.cpu || pack.json.addon ? { pack, exact: true } : null; }
+  async preview() { if (!this.p) return null; const pack = await P.buildPack(this.p); this.mine = pack; return pack.json.objects.length || pack.json.scenes.length || pack.json.tiles || pack.json.music.length || pack.json.area || pack.json.cpu || pack.json.addon || pack.json.atmosphere ? { pack, exact: true } : null; }
 
   // The project is separate from the remaster that is on. Without its art in the project, a saved file would lack it.
   other() {
@@ -277,4 +278,4 @@ export class Studio {
       h('button', { class: 'link danger', onclick: () => { if (!confirm('Start again? This deletes everything in this project from this browser.')) return; this.p = P.newProject(p.rom); this.leave(); this.sel = null; this.step = 'explore'; this.changed(true); } }, 'Start again')];
   }
 }
-Object.assign(Studio.prototype, Exploring, Painting, Effecting);
+Object.assign(Studio.prototype, Exploring, Painting, Effecting, Airing);

@@ -1,5 +1,5 @@
 // Loads core.wasm and exposes the emulator as a plain object.
-import { splitRom, readAddon, whenTrue } from './hd/pack.js';
+import { splitRom, readAddon, whenTrue, CART } from './hd/pack.js';
 const ERR = 8; // WASI "bad file": the core never needs a real file system
 
 export const BUTTONS = { up: 1, down: 2, left: 4, right: 8, b: 0x10, c: 0x20, a: 0x40, start: 0x80, z: 0x100, y: 0x200, x: 0x400, mode: 0x800 };
@@ -36,6 +36,7 @@ export async function createCore(wasm) {
     proc_exit: code => { throw new Error('The emulator stopped (' + code + ')'); },
   };
   const { module, instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
+  let hacks = new Map(), was = new Map(); // what cheats want in the cartridge for the next frame, and what was there before
   let live = [], extra = true; // the places in the cartridge that an add-on changes under a condition, and whether HD is on
   let x = instance.exports, used = false, mask = 0, on = 1, moments = null;
   x._initialize();
@@ -48,7 +49,7 @@ export async function createCore(wasm) {
     layout,
     // rom: the cartridge, or one with an add-on (joinRom in hd/pack.js)
     start(all, rate = 48000, region = 0) {
-      let { rom, addon } = splitRom(all); live = []; extra = true;
+      let { rom, addon } = splitRom(all); live = []; extra = true; hacks = new Map(); was = new Map();
       if (addon) {
         const { size, parts } = readAddon(addon), full = new Uint8Array(Math.max(size, rom.length)).fill(0xff); full.set(rom); for (const p of parts) if (!p.when) full.set(p.data, p.at);
         live = parts.filter(p => p.when).map(p => ({ ...p, was: full.slice(p.at, p.at + p.data.length), on: false })); rom = full;
@@ -63,6 +64,10 @@ export async function createCore(wasm) {
     },
     frame(p1 = 0, p2 = 0, skip = 0) {
       for (const p of live) { const on = p.when.some(w => w === 'hd' ? extra : whenTrue(w, peek, true)); if (on !== p.on) { p.on = on; const m = mem(), at = x.rm_mem(2); (on ? p.data : p.was).forEach((v, i) => { m[at + ((p.at + i) ^ 1)] = v; }); } }
+      if (hacks.size || was.size) { // the cartridge is only different in the frames for which a cheat asks for it
+        const m = mem(), at = x.rm_mem(2); for (const [a, v] of was) if (!hacks.has(a)) { m[at + (a ^ 1)] = v; was.delete(a); }
+        for (const [a, v] of hacks) { const i = at + (a ^ 1); if (!was.has(a)) was.set(a, m[i]); m[i] = v; } hacks.clear();
+      }
       return x.rm_frame(p1, p2, skip);
     },
     // Whether HD is on, for an add-on. A recording always runs as in HD.
@@ -76,8 +81,10 @@ export async function createCore(wasm) {
       return buf;
     },
     setCapture(v) { on = v ? 1 : 0; x.rm_capture(on); },
-    // sets one byte of work RAM, for recordings that use a cheat
-    poke(a, v) { mem()[x.rm_ram() + (a ^ 1)] = v; },
+    // one byte of the cartridge as the console sees it now
+    cart(a) { return mem()[x.rm_mem(2) + (a ^ 1)]; },
+    // Sets one byte of work RAM, for cheats. From CART on it is a byte of the cartridge, and only for the next frame.
+    poke(a, v) { if (a >= CART) hacks.set(a - CART, v); else mem()[x.rm_ram() + (a ^ 1)] = v; },
     byte(a) { return mem()[x.rm_ram() + (a ^ 1)]; },
     // How fast the main processor runs: 1 is the console, 1.5 is half as fast again. Start sets it back to 1.
     clock(speed = 1) { x.rm_clock(Math.round(65536 / speed)); },

@@ -73,6 +73,17 @@ A flame is a single shape instead of many particles, so it can't drift apart. It
 
 In the Studio (`app/studio/effectpanel.js`), an effect remembers its frames by what is on them, so it stays with them when frames move to another object. To show an effect, the worker replays a recording up to a moment, keeps a snapshot of the console, and goes back to that snapshot again and again. New settings go straight to the matcher (`retune`), without loading any art.
 
+## Atmosphere
+
+`app/hd/atmosphere.js` holds both halves: the class that works out the state for a frame, and the shader code that draws it (`AIR_FS`). `compositor.js` has the empty background, the far layer, the near layer and the sprites as separate colours for every pixel, and hands them to `air()` before it puts them together. So the sky ends up behind the layers, fog between them, and enemies and shots stay on top of nearly everything. Only front fog touches sprites, and only a little.
+
+- It knows nothing about a game. How fast the sky passes follows from the scroll registers of the far layer, smoothed, because games scroll in steps. When a game fades its colours, the atmosphere fades by the same amount.
+- Clouds come from one texture that repeats without a seam, made once on the graphics chip.
+- The shadow is the shape of the near layer at the size of the game, blurred in two passes.
+- Light is added up on a grid of 40 by 30 from the particles of the effects, and blurred. That takes a small part of a millisecond.
+- Lightning lights up its surroundings once per bolt and evenly, at least a second apart. Only the thin line flickers. Please keep it that way: fast flashes over a large area can cause seizures.
+- Remasters without an atmosphere use a shader without any of this. Phones get a lighter version, and so do computers that can't keep up. If that isn't enough, it goes off by itself (`tick` in `engine.js`), except in the Studio.
+
 ## Phones
 
 Devices with a touch screen as their main input get the player only, in dark colours (`@media (pointer: coarse)` in `style.css`, `phone` in `main.js`). Opening a game shows the player (`enter` in `main.js`), which covers the page by itself and so works in browsers without a full screen of their own. The controller is drawn in `index.html` and read in `input.js`. X Y Z show when the ROM's header says that it supports the pad with six buttons, or when somebody switches them on.

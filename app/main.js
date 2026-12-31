@@ -13,7 +13,7 @@ let booted; const boot = () => booted ??= engine.init();
 const studio = new Studio(engine, { root: $('#side-studio'), refresh: () => usePacks(S.stack, { quiet: true, remember: false }), hd: () => S.mode === 'classic' && setMode('hd'), playing: () => (S.stack.length ? S.stack : S.due || []).find(o => o.exact) });
 studio.starters = () => S.rom ? S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)) : [];
 studio.renew = async () => { const i = await loadIndex(); if (!i.reached.length) return false; S.index = i; return true; }; // the newest list
-studio.cheats = () => cheats();
+studio.cheats = () => cheats(); studio.stages = () => stages();
 const library = loadIndex().then(i => { S.index = i; listGames(); if (S.view === 'studio') { studio.fetchOfficial(); studio.draw(); } return i; });
 $('#code').href = CONFIG.codeUrl; $('#packs').href = CONFIG.packsUrl;
 
@@ -90,7 +90,7 @@ async function loadPacks(list, { remember: keep = true, quiet = false } = {}) {
     const mine = S.view === 'studio' && await studio.preview(); if (mine) stack.unshift(mine);
     await engine.setPacks(stack, p => { text.textContent = `Loading the remaster ${Math.round(p * 100)}%`; }); S.stack = list; if (keep) remember({ stack: list.map(o => o.id) });
   } finally { cover.hidden = true; }
-  $('#boost-box').hidden = engine.cpu === 1 || S.view === 'studio'; engine.tellSpeed();
+  $('#air-box').hidden = !engine.hasAir || S.view === 'studio'; $('#boost-box').hidden = engine.cpu === 1 || S.view === 'studio'; engine.tellSpeed();
   drawSide();
 }
 function setMode(m) {
@@ -177,6 +177,7 @@ function drawCheats(box) {
     h('button', { type: 'button', onclick: e => { form.hidden = false; e.target.hidden = true; form.querySelector('input').focus({ preventScroll: true }); form.scrollIntoView({ block: 'nearest' }); } }, 'Add a code'), form);
 }
 $('#cheats').ontoggle = () => { if ($('#cheats').open) drawCheats($('#cheats div')); };
+$('#air').onchange = e => { engine.airy = e.target.checked; keep('air', e.target.checked ? '1' : '0'); engine.refresh(); };
 $('#boost').onchange = e => { engine.boost = e.target.checked; keep('boost', e.target.checked ? '1' : '0'); engine.tellSpeed(); };
 // a small sign beside the volume (in the bar, on a phone) while the remaster runs the console faster than it was
 engine.addEventListener('speed', ({ detail: v }) => { for (const s of document.querySelectorAll('.fast')) { s.hidden = v === 1; s.textContent = s.closest('#bar') ? `${v}x` : `CPU ${v}x`; s.title = `The processor of the console runs ${v} times as fast, so that busy scenes don't slow down. Only in HD and Compare. You can switch it off under HD options: Less slowdown.`; } });
@@ -197,6 +198,7 @@ $('#set').onclick = () => sheet('Settings', h('label', { class: 'field' }, h('sp
   h('label', { class: 'field' }, h('span', {}, 'Buttons'), h('select', { onchange: e => { keep('pad', e.target.value); pad(); } }, [['auto', 'Whatever the game was made for'], ['3', 'Three: A B C'], ['6', 'Six: A B C and X Y Z']].map(([v, t]) => h('option', { value: v, selected: saved('pad', 'auto') === v }, t)))),
   h('label', { class: 'tick' }, 'Smooth pixels in HD', h('input', { type: 'checkbox', checked: engine.soft, onchange: e => { $('#soft').checked = e.target.checked; $('#soft').onchange(e); } })),
   h('label', { class: 'tick' }, 'Smooth motion in HD', h('input', { type: 'checkbox', checked: engine.smooth, onchange: e => { $('#smooth').checked = e.target.checked; $('#smooth').onchange(e); } })),
+  engine.hasAir ? h('label', { class: 'tick' }, 'Atmosphere in HD', h('input', { type: 'checkbox', checked: engine.airy, onchange: e => { $('#air').checked = e.target.checked; $('#air').onchange(e); } })) : null,
   engine.cpu > 1 ? h('label', { class: 'tick' }, `Less slowdown in HD (CPU ${engine.cpu}x)`, h('input', { type: 'checkbox', checked: engine.boost, onchange: e => { $('#boost').checked = e.target.checked; $('#boost').onchange(e); } })) : null,
   navigator.vibrate ? h('label', { class: 'tick' }, 'Vibrate on every press', h('input', { type: 'checkbox', checked: saved('buzz', '1') === '1', onchange: e => { keep('buzz', e.target.checked ? '1' : '0'); pad(); } })) : null);
 $('#wide').onclick = guard(async () => { const page = document.documentElement; if (document.fullscreenElement) return document.exitFullscreen(); if (!page.requestFullscreen) throw new Error('This browser has no full screen. Add the site to your home screen to play without the browser around it.'); await page.requestFullscreen({ navigationUI: 'hide' }); });
@@ -208,6 +210,7 @@ engine.addEventListener('stage', () => { try { if (S.rom) localStorage['next:' +
 engine.addEventListener('slower', () => phone || toast('This device is a bit slow for full HD, so the picture is now drawn at half the detail.'));
 engine.addEventListener('blocky', () => { $('#soft').checked = false; toast('This device is a bit slow for smooth pixels, so they are off now. You can switch them on again.'); });
 engine.addEventListener('jumpy', () => { $('#smooth').checked = false; toast('This device is a bit slow for smooth motion, so it is off now. You can switch it on again.'); }); // not remembered: next time it may do
+engine.addEventListener('bare', () => { $('#air').checked = false; toast('This device is a bit slow for the atmosphere of this remaster, so it is off now. You can switch it on again.'); });
 engine.addEventListener('trouble', e => toast(e.detail, true));
 addEventListener('keydown', e => { if (!S.rom || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { S.auto = engine.running; engine.stop(); keepSram(); } else if (S.auto) engine.play(); });
@@ -220,5 +223,5 @@ let depth = 0; const files = e => e.dataTransfer?.types.includes('Files');
 addEventListener('dragenter', e => { if (files(e)) { depth++; $('#drop').hidden = S.view === 'studio'; } }); addEventListener('dragleave', e => { if (files(e) && --depth <= 0) { depth = 0; $('#drop').hidden = true; } }); addEventListener('dragover', e => { if (files(e)) e.preventDefault(); });
 addEventListener('drop', guard(async e => { depth = 0; $('#drop').hidden = true; if (e.defaultPrevented || !files(e)) return; e.preventDefault(); await openFiles([...e.dataTransfer.files]); }));
 try { const v = localStorage.volume; if (v) { $('#volume').value = v; engine.volume = v / 100; } } catch { }
-$('#soft').checked = engine.soft = saved('soft', '1') === '1'; $('#smooth').checked = engine.smooth = saved('smooth', '1') === '1'; $('#boost').checked = engine.boost = saved('boost', '1') === '1';
+$('#soft').checked = engine.soft = saved('soft', '1') === '1'; $('#smooth').checked = engine.smooth = saved('smooth', '1') === '1'; $('#boost').checked = engine.boost = saved('boost', '1') === '1'; $('#air').checked = engine.airy = saved('air', '1') === '1';
 window.remasters = { engine, studio, state: S, openRom, usePacks, setMode, view };

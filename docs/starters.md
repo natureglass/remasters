@@ -52,7 +52,7 @@ A starter saves people the exploring, and it is the official set of sheets for a
 
 - **objects, scenes, tiles, walls**: which pieces, by fingerprint, make up each sprite, map and animated spot, with their colours (see [pack-format.md](pack-format.md)).
 - **sheets**: what goes where, with the name and code of each sheet. Maps and scenery with `old` are only there because an older sheet shows them.
-- **recordings**: a tree of button presses. A recording goes on where recording number `from` ended, or starts when the console is switched on. `clock` is the speed of the processor when that wasn't 1 (a remaster can ask for that). `set` lists memory changes, such as endless energy or a cheat that was on (`[first frame, frame after the last, address, value]`), and `look` the frames at which something new is on the screen.
+- **recordings**: a tree of button presses. A recording goes on where recording number `from` ended, or starts when the console is switched on. `clock` is the speed of the processor when that wasn't 1 (a remaster can ask for that). `set` lists memory changes, such as endless energy or a cheat that was on (`[first frame, frame after the last, address, value]`; an address in the cartridge has 16777216 added), and `look` the frames at which something new is on the screen.
 - **levels**, **energy**: how many levels there are, and the address that keeps the energy up. Optional.
 
 The Studio replays the recordings on the player's own ROM, looks at those frames, and takes the pictures from there. That takes about a minute, and goes on in the background (`fetchOfficial` in `explorepanel.js`). Until it is done, nothing that was played is collected, so every project starts from the same list.

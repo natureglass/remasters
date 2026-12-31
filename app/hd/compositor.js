@@ -4,6 +4,7 @@ import { LINES, SLOTS } from '../capture.js';
 import { tint } from './matcher.js';
 import { keyOfHash } from './bands.js';
 import { Ahead } from './ahead.js';
+import { AIR_FS, NOISE_FS, BLUR_FS, NOISE_SIZE, GRID as AIR, airUniforms, setAir } from './atmosphere.js';
 
 const PAGE = 2048, GRID = 6, SLOT = Math.floor(PAGE / GRID), FADE = 9, CRAMS = 8, REFS = 1024, EDGE = 2;
 
@@ -178,7 +179,8 @@ void main() {
   uint shift = p == 0 ? lineB(y).x : p == 1 ? lineB(y).y : 0u; int px = clamp(x - int(shift), 0, ${SLOTS * 8 - 1}); uint s = texelFetch(tSlots, ivec2(p * ${SLOTS} + px / 8, y), 0).r;
   int ix = px & 7, iy = int((s >> 16) & 7u); if ((s & 0x800u) != 0u) ix = 7 - ix; if ((s & 0x1000u) != 0u) iy = 7 - iy; uint c = pix(L.y, s & 0x7ffu, ix, iy); if (c != 0u) o = vec4(cram(((s >> 13) & 3u) * 16u + c, L.z), 1.0);
 }`;
-const SCREEN_FS = COMMON + SMOOTH + `
+// air: with the atmosphere of a stage. Remasters without one get a shader without it.
+const SCREEN_FS = air => COMMON + SMOOTH + `
 uniform sampler2D tLayers;
 vec4 layer(int p, int x, int y) { return texelFetch(tLayers, ivec2(p * ${WIDE} + clamp(x + ${MARGIN}, 0, ${WIDE - 1}), clamp(y, 0, int(uSize.y) - 1)), 0); }
 vec4 softly(int p, float x, int y, float fy) {
@@ -228,6 +230,7 @@ Px plane(int p, float x, int y, float fy, uvec4 L, uint shift) {
 }
 vec3 over(vec3 d, vec4 s) { return s.rgb + d * (1.0 - s.a); }
 vec3 lit(vec3 c, float i) { return i < 0.5 ? c * 0.5 : i > 1.5 ? c * 0.5 + 119.0 / 255.0 : c; }
+${air ? AIR_FS : ''}
 void main() {
   int y = int(floor(vP.y)); float fy = vP.y - float(y), x = vP.x;
   uvec4 L = lineA(y), B = lineB(y), C = lineC(y), D = lineD(y);
@@ -240,6 +243,7 @@ void main() {
   b.c *= uShow.y; a.c *= uShow.x;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec4 s = texelFetch(tSprites, q, 0) * uShow.z, n = texelFetch(tInfo, q, 0) * uShow.z;
+  ${air ? 'if (x < float(C.x) || x >= float(C.y)) air(vP, back, b.c, a.c, s); /* never on a panel */' : ''}
   float sa = max(s.a, 0.0001); float sHi = n.r / sa > 0.5 ? 1.0 : 0.0, op = n.g / sa;
   float I = ste && a.hi + b.hi < 0.5 ? 0.0 : 1.0;
   vec3 c = back;
@@ -282,10 +286,18 @@ export class Compositor {
     const mat = (vs, fs, blend) => new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: this.u, depthTest: false, depthWrite: false, transparent: blend, blending: blend ? T.CustomBlending : T.NoBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor, premultipliedAlpha: true });
     const sm = new T.Mesh(g, mat(SPRITE_VS, SPRITE_FS, true)); sm.frustumCulled = false;
     this.sprScene = new T.Scene(); this.sprScene.add(sm); this.mesh = sm;
-    const full = new T.Mesh(new T.PlaneGeometry(1, 1), mat('precision highp float;' + SCREEN_VS, SCREEN_FS, false)); full.frustumCulled = false;
-    this.scrScene = new T.Scene(); this.scrScene.add(full);
-    const lay = new T.Mesh(full.geometry, mat('precision highp float;' + SCREEN_VS, LAYER_FS, false)); lay.frustumCulled = false; this.layScene = new T.Scene(); this.layScene.add(lay);
+    const quad = new T.PlaneGeometry(1, 1), pass = fs => { const m = new T.Mesh(quad, mat('precision highp float;' + SCREEN_VS, fs, false)), s = new T.Scene(); m.frustumCulled = false; s.add(m); return s; }; this.pass = pass;
+    this.scrScene = pass(SCREEN_FS(false)); this.airScene = null;
+    this.layScene = pass(LAYER_FS);
     this.budget = 16; this.ahead = new Ahead(); this.fades = [null, null, null]; this.pages = 0; this.makeAtlas(1); this.tintRows = new Map();
+  }
+
+  // Makes what an atmosphere needs, the first time that there is one.
+  airReady() {
+    if (this.airScene) return; const u = this.u, own = airUniforms(); for (const k in own) u[k] = { value: own[k] }; const rt = (w, h, wrap) => new T.WebGLRenderTarget(w, h, { depthBuffer: false, magFilter: T.LinearFilter, minFilter: T.LinearFilter, generateMipmaps: false, wrapS: wrap, wrapT: wrap });
+    const lamp = new T.DataTexture(new Float32Array(AIR.w * AIR.h * 4), AIR.w, AIR.h, T.RGBAFormat, T.FloatType); lamp.internalFormat = 'RGBA32F'; lamp.magFilter = lamp.minFilter = T.NearestFilter; lamp.generateMipmaps = false; lamp.colorSpace = T.NoColorSpace; u.tLight = { value: lamp };
+    const noise = rt(NOISE_SIZE, NOISE_SIZE, 1000 /* RepeatWrapping */); this.half = [0, 1].map(() => rt(WIDE / 2, LINES / 2, T.ClampToEdgeWrapping)); u.tHalf = { value: null }; u.uDown = { value: false }; u.tNoise = { value: null }; u.tShade = { value: null }; const size = u.uSize.value, was = { ...size };
+    size.x = size.y = 1; this.r.setRenderTarget(noise); this.r.render(this.pass(NOISE_FS), this.cam); Object.assign(size, was); u.tNoise.value = noise.texture; this.blurScene = this.pass(BLUR_FS(WIDE)); this.airScene = this.pass(SCREEN_FS(true)); this.r.setRenderTarget(null); this.r.compile(this.airScene, this.cam);
   }
 
   /* atlas --------------------------------------------------------------- */
@@ -401,7 +413,7 @@ export class Compositor {
 
   /* frame --------------------------------------------------------------- */
   // list: result of Matcher.frame, or null to redraw the original
-  render(c, matcher, list, { scale = this.scale, show = [1, 1, 1, 1], highlight = null, way = null, soft = false } = {}) {
+  render(c, matcher, list, { scale = this.scale, show = [1, 1, 1, 1], highlight = null, way = null, soft = false, air = null, lite = false } = {}) {
     const t = this.t, up = k => { t[k].needsUpdate = true; };
     t.tVram.image.data = c.vram; up('tVram'); t.tLines.image.data = c.lines; up('tLines');
     t.tSlots.image.data = c.slots; up('tSlots'); t.tCram.image.data = c.cram; up('tCram');
@@ -454,14 +466,16 @@ export class Compositor {
       this.u.tSprites.value = this.rt.textures[0]; this.u.tInfo.value = this.rt.textures[1]; this.r.setSize(w, h, false);
     }
     const s0 = this.u.tSprites.value, s1 = this.u.tInfo.value, { u } = this; u.tSprites.value = u.tInfo.value = u.tFlat.value = u.tLayers.value = null; // never read what is being written
-    if (soft && scale > 1) { // first everything at its own size, to look for lines in
+    if (air) { this.airReady(); u.tShade.value = u.tHalf.value = null; }
+    if ((soft && scale > 1) || air) { // first everything at its own size, to look for lines in
       const o = { depthBuffer: false, magFilter: T.NearestFilter, minFilter: T.NearestFilter, generateMipmaps: false }; if (!this.lay) this.lay = new T.WebGLRenderTarget(WIDE * 3, LINES, o); if (this.flat?.width !== c.w || this.flat.height !== c.h) { this.flat?.dispose(); this.flat = new T.WebGLRenderTarget(c.w, c.h, { ...o, count: 2 }); }
-      u.uSoft.value = 0; this.r.setRenderTarget(this.lay); this.r.render(this.layScene, this.cam); u.uFlat.value = true; this.r.setRenderTarget(this.flat); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam); u.uFlat.value = false;
-      u.tLayers.value = this.lay.texture; u.tFlat.value = this.flat.textures[0]; u.uSoft.value = scale;
+      u.uSoft.value = 0; const clean = soft && scale > 1; this.r.setRenderTarget(this.lay); this.r.render(this.layScene, this.cam); if (clean) { u.uFlat.value = true; this.r.setRenderTarget(this.flat); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam); u.uFlat.value = false; }
+      u.tLayers.value = this.lay.texture; u.tFlat.value = this.flat.textures[0]; u.uSoft.value = clean ? scale : 0;
+      if (air) { setAir(u, air, lite); if (air.shadow) { for (const down of [false, true]) { u.uDown.value = down; u.tHalf.value = down ? this.half[0].texture : null; this.r.setRenderTarget(this.half[+down]); this.r.render(this.blurScene, this.cam); } u.tShade.value = this.half[1].texture; } if (air.light[1]) { const l = u.tLight.value; l.image.data = air.grid; l.needsUpdate = true; } }
     } else u.uSoft.value = 0;
     this.r.setRenderTarget(this.rt); this.r.setClearColor(0, 0); this.r.clear(); if (n) this.r.render(this.sprScene, this.cam);
     this.u.tSprites.value = s0; this.u.tInfo.value = s1;
-    this.r.setRenderTarget(null); this.r.render(this.scrScene, this.cam);
+    this.r.setRenderTarget(null); this.r.render(air ? this.airScene : this.scrScene, this.cam);
   }
   pixels() { const gl = this.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, p = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, p); return { w, h, p }; }
 }

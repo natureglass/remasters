@@ -2,6 +2,7 @@
 import { Capture } from './capture.js';
 import { Compositor } from './hd/compositor.js';
 import { Matcher } from './hd/matcher.js';
+import { Atmosphere } from './hd/atmosphere.js';
 import { whenTrue, channelMask, readAddon } from './hd/pack.js';
 import { Input } from './input.js';
 import { Area } from './area.js';
@@ -11,7 +12,7 @@ const here = f => new URL(f, import.meta.url);
 export class Engine extends EventTarget {
   constructor(classic, hd) {
     super(); this.classic = classic; this.hdCanvas = hd; this.cx = classic.getContext('2d'); this.input = new Input();
-    this.matcher = new Matcher(); this.matcher.setPacks([]); if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
+    this.matcher = new Matcher(); this.matcher.setPacks([]); this.sky = new Atmosphere(); this.airy = true; /* whether the player wants it */ if (globalThis.matchMedia?.('(pointer: coarse)').matches) { this.matcher.effects.budget = 280; this.small = this.lite = true; } /* phones */ this.stack = []; this.mode = 'classic'; this.running = false; this.volume = 0.8; this.music = [];
     this.cpu = 1; this.boost = true; this.trial = undefined; // the speed of the processor that the remaster asks for, whether the player wants that, and what the Studio sets instead
     this.smooth = true; this.soft = true; this.way = null; this.area = new Area(); this.calls = new Map(); this.seq = 0; this.trips = 0; this.going = null; this.scale = 4;
   }
@@ -44,7 +45,7 @@ export class Engine extends EventTarget {
     this.dts.push(dt); if (this.dts.length > 40) this.dts.shift();
     // too slow for full HD: draw at half the detail rather than stutter
     // Still too slow after that: do without smooth motion too. With painted art, that art matters more than smooth pixels.
-    if (this.mode !== 'classic' && (this.scale > 2 || this.soft || this.smooth) && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.lag = 0; if (this.soft && (this.stack.length || this.scale <= 2)) { this.soft = false; this.emit('blocky'); } else if (this.scale > 2) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } else { this.smooth = false; this.emit('jumpy'); } } } else this.lag = 0;
+    if (this.mode !== 'classic' && (this.scale > 2 || this.soft || this.smooth || (this.sky.shown && this.airy && !this.studio)) && this.dts.length === 40 && this.dts.reduce((a, b) => a + b, 0) / 40 > 1 / 34) { if (++this.lag > 60) { this.lag = 0; if (this.sky.shown && this.airy && !this.lite) this.lite = true; else if (this.soft && (this.stack.length || this.scale <= 2)) { this.soft = false; this.emit('blocky'); } else if (this.scale > 2) { this.scale = 2; this.slow = true; this.matcher.effects.budget = Math.min(180, this.matcher.effects.budget); this.emit('slower'); } else if (this.sky.shown && this.airy && !this.studio) { /* in the Studio it is being made */ this.airy = false; this.emit('bare'); } else { this.smooth = false; this.emit('jumpy'); } } } else this.lag = 0;
     if (this.pending) { this.acc += dt * this.hz; this.acc = Math.min(this.acc, 3); return; }
     const mid = [...this.dts].sort((a, b) => a - b)[this.dts.length >> 1]; // on a matching display, one frame per refresh
     if (Math.abs(1 / mid - this.hz) < 1.5 && this.acc < 0.9) this.acc = 1; else this.acc += dt * this.hz;
@@ -79,10 +80,12 @@ export class Engine extends EventTarget {
     // (see core/capture.h); then it steps aside and the original shows through.
     const ok = c.usable; this.list = ok && this.matcher.packs.length ? this.matcher.frame(c, this.ram, this.way) : null;
     if (this.list && this.comp.follow(this.list.planes, c, c.frame % 30 ? null : this.matcher.memory(c))) this.emit('stage');
-    const showHd = ok && this.mode !== 'classic'; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way, soft: this.soft });
+    const showHd = ok && this.mode !== 'classic', air = showHd && this.airy && this.hasAir ? this.sky.frame(c, this.ram, this.matcher.packs, this.list?.effects) : null; if (showHd) this.comp.render(c, this.matcher, this.list, { scale: this.scale, way: this.way, soft: this.soft, air, lite: this.lite });
     if (this.hdCanvas.hidden === showHd) this.hdCanvas.hidden = !showHd;
     this.rules(); this.emit('frame', c);
   }
+  // Does one of the remasters that are on have an atmosphere?
+  get hasAir() { return this.matcher.packs.some(p => p.json.atmosphere); }
   setMode(m) { this.mode = m; this.emit('mode', m); this.rules(); return this.refresh(); }
 
   // stack: [{ pack, exact }] with the preferred pack first
@@ -137,6 +140,8 @@ export class Engine extends EventTarget {
   }
   unloop() { if (!this.reel) return; this.reel = null; this.emit('loop'); }
   async reeling(n) { const r = this.reel, { pads } = r.rec; if (r.at + n > r.to) { await this.call('back'); this.matcher.reset(); r.at = r.from; } const l = Array.from({ length: n }, (_, i) => [pads[(r.at + i) * 2] || 0, pads[(r.at + i) * 2 + 1] || 0]); r.at += n; return l; }
+  // New settings for the atmosphere, from the Studio
+  retuneAir(list) { const p = this.matcher.packs[0]; if (!p) return; if (list?.length) p.json.atmosphere = list; else delete p.json.atmosphere; this.refresh(); }
   retune(effects) { this.matcher.retune(effects); this.refresh(); }
   async look() { const back = this.spare(), { cap, ram } = await this.call('look', { back }, back ? [back] : []); this.show(cap, ram); }
 }
