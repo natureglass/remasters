@@ -97,7 +97,7 @@ export class Atmosphere {
     const { a, b, light } = this; a.fill(0); light.fill(0);
     for (const q of fx) {
       if (q.shape === SMOKE || q.shape === RING) continue; const h = q.shape === SPARK || q.shape === GLOW || q.shape === FLASH ? q.c[0] : q.age < 0.35 || q.shape === JET ? q.c[0] : q.c[1], m = q.c[1], wx = Math.min(q.w, 56), wy = Math.min(q.h, 56);
-      const e = Math.min(1, Math.max(wx, wy) / 22) /* a stream of small shots shouldn't outshine a blast */ * q.k * wx * wy / 64 * (q.shape === FLASH ? 0.7 : q.shape === GLOW ? 0.18 : q.shape === JET ? 0.12 : q.shape === SPARK ? 0.5 : 0.55 * (1 - q.age * 0.75)), X = q.x / CELL - 0.5, Y = q.y / CELL - 0.5, x = Math.floor(X), y = Math.floor(Y), fx1 = X - x, fy1 = Y - y; if (e <= 0) continue;
+      const e = Math.min(1, Math.max(wx, wy) / 22) /* a stream of small shots shouldn't outshine a blast */ * (q.dim ?? 1) /* close together in a trail */ * q.k * wx * wy / 64 * (q.shape === FLASH ? 0.7 : q.shape === GLOW ? 0.18 : q.shape === JET ? 0.12 : q.shape === SPARK ? 0.5 : 0.55 * (1 - q.age * 0.75)), X = q.x / CELL - 0.5, Y = q.y / CELL - 0.5, x = Math.floor(X), y = Math.floor(Y), fx1 = X - x, fy1 = Y - y; if (e <= 0) continue;
       const col = [16, 8, 0].map(s => ((h >> s & 255) + (m >> s & 255)) / 510 * e); for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const cx = x + i, cy = y + j; if (cx < 0 || cy < 0 || cx >= GW || cy >= GH) continue; const w = (i ? fx1 : 1 - fx1) * (j ? fy1 : 1 - fy1), o = (cy * GW + cx) * 3; a[o] += col[0] * w; a[o + 1] += col[1] * w; a[o + 2] += col[2] * w; }
     }
     for (const K of this.kernels) {
