@@ -253,7 +253,7 @@ void main() {
   a.c *= uShow.x; b = plane(1, x, y, fy, L, B.y, a.c.a > 0.9985); b.c *= uShow.y;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec4 s = texelFetch(tSprites, q, 0) * uShow.z, n = texelFetch(tInfo, q, 0) * uShow.z;
-  ${air ? 'if (x < float(C.x) || x >= float(C.y)) air(vP, back, b.c, a.c, s); /* never on a panel */' : ''}
+  ${air ? 'if (x < float(C.x) || x >= float(C.y) || bare(vP.y)) air(vP, back, b.c, a.c, s); /* never on a panel, unless it is empty */' : ''}
   float sa = max(s.a, 0.0001); float sHi = n.r / sa > 0.5 ? 1.0 : 0.0, op = n.g / sa;
   float I = ste && a.hi + b.hi < 0.5 ? 0.0 : 1.0;
   vec3 c = back;

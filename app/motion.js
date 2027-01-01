@@ -5,6 +5,10 @@ import { Capture, LINES } from './capture.js';
 const AHEAD = [6, 4, 3], MOST = 8, FAR = 32, SPR = 80; // frames to look ahead (fewer on slow devices), the longest wait between two moves, the largest move, sprites
 const wrap = (v, n) => { v %= n; return v > n / 2 ? v - n : v <= -n / 2 ? v + n : v; }, len = Math.hypot;
 
+// Some games scroll over a few pixels only, and then put the whole map one block further: 15 back means 1 on. d: the move
+// as it looks, v: the one before it
+const real = (d, v) => { if (Math.abs(d - v) <= 4 || Math.abs(d) < 5) return d; for (const m of [8, 16]) { const e = v + wrap(d - v, m); if (Math.abs(e - v) <= 2) return e; } return d; };
+
 // Where everything is in a frame.
 function read(c) {
   const list = c.usable && c.nsnap ? c.sprites() : [], line = new Int16Array(LINES * 4), W = c.cols * 8 || 512, H = c.rows * 8 || 256, columns = (c.lines[15] & 0x8000) !== 0;
@@ -63,7 +67,7 @@ export class Motion {
   go(f, to, n) {
     const { f: a, st, line } = this.now; let moved = 0; const next = carry(a.list, st, f.list, to, n, wait => { if (wait <= MOST) { this.waits.push(wait); if (wait > 1) moved++; } });
     if (this.waits.length > 160) this.waits.splice(0, this.waits.length - 160);
-    for (let i = 0; i < line.length; i++) { const s = line[i], o = i * 2, dx = wrap(f.line[o] - a.line[o], f.W), dy = wrap(a.line[o + 1] - f.line[o + 1], f.H); if (!dx && !dy) { s.since += n; continue; } const wait = s.since + n; line[i] = { since: 0, vx: dx, vy: dy, wait: wait <= MOST ? wait : 0 }; if (i % 32 === 0 && wait <= MOST) { this.waits.push(wait); if (wait > 1) moved++; } }
+    for (let i = 0; i < line.length; i++) { const s = line[i], o = i * 2, dx = wrap(f.line[o] - a.line[o], f.W), dy = wrap(a.line[o + 1] - f.line[o + 1], f.H); if (!dx && !dy) { s.since += n; continue; } const wait = s.since + n; line[i] = { since: 0, vx: real(dx, s.vx), vy: real(dy, s.vy), wait: wait <= MOST ? wait : 0 }; if (i % 32 === 0 && wait <= MOST) { this.waits.push(wait); if (wait > 1) moved++; } }
     if (moved) this.idle = 0; this.now = { f, st: next, line };
   }
   // The next move of sprite i: [frames until then, across, down], or null when it stays where it is.
@@ -76,9 +80,7 @@ export class Motion {
   }
   row(i) {
     const { at, t } = this.plan, o = i * 2, a = at[t], s = this.now.line[i], x = a.line[o], y = a.line[o + 1];
-    for (let k = t + 1; k < at.length; k++) { const b = at[k].line; if (b[o] === x && b[o + 1] === y) continue; let dx = wrap(b[o] - x, a.W), dy = wrap(y - b[o + 1], a.H);
-      // some games scroll over a few pixels only, and move the whole map along
-      const near = (d, v) => { if (Math.abs(d - v) <= 4 || Math.abs(d) < 5) return d; for (const m of [8, 16]) { const e = v + wrap(d - v, m); if (Math.abs(e - v) <= 2) return e; } return d; }; dx = near(dx, s.vx); dy = near(dy, s.vy); return len(dx, dy) > FAR ? null : [k - t, dx, dy]; } const n = s.wait - s.since; return s.wait > 1 && n >= at.length - t ? [n, s.vx, s.vy] : null; /* its next move is due later than was looked: it goes on as before */
+    for (let k = t + 1; k < at.length; k++) { const b = at[k].line; if (b[o] === x && b[o + 1] === y) continue; let dx = wrap(b[o] - x, a.W), dy = wrap(y - b[o + 1], a.H); dx = real(dx, s.vx); dy = real(dy, s.vy); return len(dx, dy) > FAR ? null : [k - t, dx, dy]; } const n = s.wait - s.since; return s.wait > 1 && n >= at.length - t ? [n, s.vx, s.vy, true] : null; /* its next move is due later than was looked: a guess, that it goes on as before */
   }
   // how much of a move is done by now
   part(since, left) { const all = since + left, beat = this.beat; if (all <= MOST) return since / all; return beat > 1 && left < beat ? (beat - left) / beat : 0; /* it starts to move */ }
@@ -106,7 +108,7 @@ export class Motion {
   get due() {
     if (!this.on || !this.now) return false; if (!this.plan || this.plan.old) return this.idle < 6 || this.idle++ % 30 === 0; const { t, at } = this.plan; if (t + 2 >= at.length) return this.idle < 6 || this.idle++ % 30 === 0;
     // whatever is moving must have its next move in sight in the next frame too
-    const lost = (s, m) => s.wait > 1 && s.since + 1 < s.wait && (!m || m[0] <= 1); return this.idle < 6 && (this.now.st.some((s, i) => lost(s, this.sprite(i))) && t > 0 || t > 0 && [32, 33, 224, 225, 416, 417].some(i => lost(this.now.line[i], this.row(i))));
+    const lost = (s, m) => s.wait > 1 && s.since + 1 < s.wait && (!m || m[0] <= 1 || m[3] && m[0] <= AHEAD[this.ahead]); /* looking now is better than a guess */ return this.idle < 6 && (this.now.st.some((s, i) => lost(s, this.sprite(i))) && t > 0 || t > 0 && [32, 33, 224, 225, 416, 417].some(i => lost(this.now.line[i], this.row(i))));
   }
   // pads: what is pressed now. next: the coming ones, when they are known. poke(k): memory changes of a recording
   look(pads, next, poke) {

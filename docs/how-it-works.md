@@ -56,7 +56,7 @@ Many games move things every second or third frame only. Xenon 2 does it every t
 - **Who is who.** Things that look the same are easily mixed up: the balls of a worm in Xenon 2 are 4 pixels apart and move 5, so each lands next to the old place of another one. So `match` lines up the whole lists of two frames: sprites keep their order, go on the way and in the rhythm they went, and rarely appear or vanish in the middle of the screen. For games that shuffle their sprites on every frame it takes the nearest ones. Something that appears, or moves more than 32 pixels, is not smoothed.
 - **Poses.** They change as in the original. When a new pose has another size or hangs at another place, the move after it tells whether the thing really turned. An object goes as one, the way most of it goes by size, and small parts that ride on something much larger, like flickering flames under a ship, go exactly along with it.
 - **Drawing.** Sprites and HD pictures are shifted, effects follow the smoothed place, and each line of a layer is read a bit further on. At the edge of the screen that repeats a line for one or two frames.
-- **Off by itself.** Games that move everything on every frame need none of this, and then it looks ahead only now and then. When looking ahead takes too long (a median above 10 ms), it looks 4 frames ahead instead of 6, and then 3. Nearly everything still moves the same. A paused picture and Classic show everything in its exact place.
+- **Off by itself.** Games that move everything on every frame need none of this, and then it looks ahead only now and then. Some games scroll over a few pixels only and then draw their map one block further: 15 back means 1 on (`real`). When looking ahead takes too long (a median above 10 ms), it looks 4 frames ahead instead of 6, and then 3. Nearly everything still moves the same. A paused picture and Classic show everything in its exact place.
 
 ## Slow devices
 
@@ -68,7 +68,7 @@ The detail follows the size of the game on the screen: `fit` in `app/engine.js` 
 4. Only when it stays below about 34 pictures a second: smooth pixels, the atmosphere and smooth motion go off, in this order.
 
 - **What the player switched on again stays on**, also on the next visit.
-- **A test comes first.** Before every change it leaves the drawing out for twelve frames. If it is just as slow without it, the drawing isn't the reason: a screen or a battery saver that does 30 pictures a second, or a computer that is busy. Then nothing changes.
+- **A test comes first.** Before every change it leaves the drawing out for twelve frames. If it is just as slow without it, the drawing isn't the reason: a screen or a battery saver that does 30 pictures a second, or a computer that is busy. Then nothing changes, and it takes longer every time before it tests again.
 - **Loading doesn't count.** After starting, a new stage, another size of the window or a change, it waits before it judges again.
 
 ## Known limits
@@ -98,6 +98,7 @@ In the Studio (`app/studio/effectpanel.js`), an effect remembers its frames by w
 - Lightning lights up its surroundings once per bolt and evenly, at least a second apart. Only the thin line flickers. Please keep it that way: fast flashes over a large area can cause seizures.
 - Remasters without an atmosphere use a shader without any of this. Phones get a lighter version, and so do computers that can't keep up. If that isn't enough, it goes off by itself (see [Slow devices](#slow-devices)), except in the Studio.
 - What is soft by nature (clouds, fog, beams, shadow and light) is drawn at half the detail first (`VEIL_FS`), and laid over the sharp picture. Stars, lightning, specks and glitter are sharp.
+- Lines that are black from side to side count as empty, also when the game drew black blocks there, such as a score bar without a score (`blank`).
 
 ## Phones
 

@@ -238,6 +238,15 @@ await test('smooth motion looks less far ahead on a slow device, and still knows
   const go = (cost, n) => { let slow = false; for (let i = 0; i < n; i++) { const times = [now, now += cost]; performance.now = () => times.shift(); try { slow = M.look([0, 0], null) || slow; } finally { performance.now = real; } } return slow; };
   assert.equal(go(5, 200), false); assert.equal(M.ahead, 0); assert.equal(go(20, 40), false); assert.equal(M.ahead, 1); assert.equal(go(12, 40), false); assert.equal(M.ahead, 2); assert.equal(go(12, 80), false); assert.equal(M.plan.at.length, 4); assert.equal(go(16, 40), true);
 });
+await test('a map that is drawn one block further does not look like a jump', async () => {
+  const { Motion } = await import('../app/motion.js'), M = new Motion(await createCore(fs.readFileSync(root + '/app/core.wasm'))), at = y => ({ list: [], line: new Int16Array(960).map((_, i) => i & 1 ? y : 0), W: 512, H: 256 });
+  M.now = { f: at(20), st: [], line: Array.from({ length: 480 }, () => ({ since: 0, vx: 0, vy: 0, wait: 0 })) }; for (const y of [19, 18]) { for (let i = 0; i < 2; i++) M.go(M.now.f, [], 1); M.go(at(y), [], 1); } M.go(M.now.f, [], 1); M.go(M.now.f, [], 1); M.go(at(33), [], 1);
+  assert.equal(M.now.line[0].vy, 1, 'the scenery goes on, although the numbers went 15 back'); M.plan = { t: 0, at: [M.now.f, M.now.f, M.now.f], to: [[], []] }; assert.deepEqual(M.row(0), [3, 0, 1, true]);
+});
+await test('black lines count as empty, letters do not', async () => {
+  const { blank } = await import('../app/hd/atmosphere.js'), screen = new Uint8Array(320 * 240 * 4), c = { w: 320, h: 224, buf: screen.buffer, screen }, lit = (x, y) => { screen[(y * 320 + x) * 4] = 200; }; for (let y = 0; y < 190; y++) for (let x = 0; x < 320; x += 4) lit(x, y); lit(50, 200); for (let x = 0; x < 40; x++) lit(x, 220);
+  const b = blank(c), on = y => (b[y >> 5] >>> (y & 31) & 1) === 1; assert.ok(!on(100) && !on(189)); assert.ok(on(190) && on(200) && on(219), 'also with one star on it'); assert.ok(!on(220) && !on(222), 'three lines are too few');
+});
 await test('links in a README go to the right place, and nowhere dangerous', async () => {
   const { target, anchor } = await import('../app/readme.js'), base = 'https://x.github.io/packs/a/b/', code = 'https://github.com/x/packs/blob/HEAD/packs/a/b/', go = h => target(h, base, code);
   assert.equal(anchor("What's new in 2.0?"), 'whats-new-in-20'); assert.deepEqual(go('#New-Stages'), { at: 'new-stages' }); assert.equal(go('img/a.webp').file, base + 'img/a.webp'); assert.equal(go('docs/x.md').url, code + 'docs/x.md'); assert.equal(go('../c/').file, 'https://x.github.io/packs/a/c/');

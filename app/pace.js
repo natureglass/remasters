@@ -4,7 +4,7 @@ const LATE = 1 / 48, FAR_LATE = 1 / 34, SPAN = 0.7, LONG = 1; // seconds per pic
 const EMPTY = 4, TEST = 8; // pictures left out for a test: until the graphics card has nothing left to do, and measured
 
 export class Pace {
-  constructor() { this.most = 4; this.lite = false; this.kept = new Set(); this.wait(0); }
+  constructor() { this.most = 4; this.lite = false; this.kept = new Set(); this.rest = 60; this.wait(0); }
   // Starting, loading and changing stages are always slow for a moment, and say nothing.
   wait(seconds = 3) { this.quiet = seconds; this.times = []; this.sum = 0; this.lag = 0; this.test = null; }
   // the player switched this on: it stays on
@@ -28,7 +28,7 @@ export class Pace {
   // does 30 pictures a second, or a computer that is busy with something else. Less detail would not help then.
   judge(dt, now) {
     const T = this.test; if (T.left > 0) { T.left--; return null; } T.seen.push(dt); if (T.seen.length < TEST) return null;
-    const bare = T.seen.reduce((a, b) => a + b, 0) / TEST, what = bare < T.mean * 0.8 ? this.next(now, T.mean > FAR_LATE) : null; this.wait(what ? 2 : 60);
+    const bare = T.seen.reduce((a, b) => a + b, 0) / TEST, what = bare < T.mean * 0.8 ? this.next(now, T.mean > FAR_LATE) : null; this.wait(what ? 2 : this.rest); if (!what) this.rest *= 4; /* the test stops the picture for a moment, so not again and again */
     if (what === 'detail') this.most = Math.min(now.scale, 4) - 1; else if (what === 'lite') this.lite = true; return what;
   }
 }

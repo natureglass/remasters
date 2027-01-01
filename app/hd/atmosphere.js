@@ -23,6 +23,15 @@ export const PARTS = {
 const NOISE = 1024, SPAN = 360, BOLTS = 40, GW = 40, GH = 30, CELL = 8, STARS = [23, 37, 61], SPECK = [44, 66, 104], ROUND = 256;
 const rgb = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255), mod = (v, n) => ((v % n) + n) % n;
 
+// Lines that are black from side to side, except for a few stars perhaps, at least 6 together, as one bit each. Games leave black blocks behind, such as an
+// empty score bar. There is nothing to see on them, so the sky shows there too.
+const BITS = new Uint32Array(8);
+export function blank(c) {
+  BITS.fill(0); if (!c.screen) return BITS; const p = c._px ??= new Uint32Array(c.buf, c.screen.byteOffset, c.screen.byteLength >> 2); let from = -1;
+  for (let y = 0; y <= c.h; y++) { let lit = y < c.h ? 0 : 9; for (let x = 0, o = y * 320; lit < 9 && x < c.w; x++) if (p[o + x] & 0xf8f8f8) lit++; if (lit < 9) { if (from < 0) from = y; } else { if (from >= 0 && y - from >= 6) for (let i = from; i < y; i++) BITS[i >> 5] |= 1 << (i & 31); from = -1; } }
+  return BITS;
+}
+
 export class Atmosphere {
   constructor() {
     this.light = new Float32Array(GW * GH * 4); this.a = new Float32Array(GW * GH * 3); this.b = new Float32Array(GW * GH * 3);
@@ -41,7 +50,7 @@ export class Atmosphere {
     let top = 0; const o = c.lines[(c.h >> 1) * 16 + 2] * 256; for (let i = 4; i < 256; i++) if ((i & 3) !== 3) top = Math.max(top, c.cram[o + i]); this.peak = Math.max(160, top, this.peak - dt * 0.03); let d = Math.max(0, Math.min(1, (top / this.peak - 0.06) / 0.7));
     // Some games leave a palette bright that is not in use just then, so what is on the screen counts as well
     if (c.screen) { let lit = 0; for (let y = c.h >> 4; y < c.h * 0.8; y += 5) for (let x = 3, i = (y * 320 + 3) * 4; x < c.w; x += 5, i += 20) lit = Math.max(lit, c.screen[i], c.screen[i + 1], c.screen[i + 2]); this.lit = Math.max(70, lit, this.lit - dt * 0.25); const e = Math.max(0, Math.min(1, (lit / this.lit - 0.08) / 0.5)); this.seen += (e - this.seen) * (dt ? 1 - 0.8 ** dt : 1); d = Math.min(d, this.seen); }
-    if (!this.now || this.k <= 0) return null; return this.state(this.now, dt, d, c, fx || []);
+    if (!this.now || this.k <= 0) return null; const S = this.state(this.now, dt, d, c, fx || []); S.blank = blank(c); return S;
   }
   // How the layers moved: the far one, or the near one when that is all that moves. Smoothed, because games move in steps.
   travel(c, dt) {
@@ -101,9 +110,9 @@ export class Atmosphere {
 const same2 = (a, b) => JSON.stringify(a.when) === JSON.stringify(b.when);
 
 export const GRID = { w: GW, h: GH }, NOISE_SIZE = NOISE;
-export const airUniforms = () => ({ uAir: [0, 0, 0, 0], uFree: [0, 0], uLite: false, uSky: [0, 0], uSkyC: new Float32Array(9), uSkyAt: [0, 0, 0, 0], uStarAt: new Float32Array(6), uPlanet: [0, 0, 1, 0], uPlanetC: new Float32Array(6), uFog: [0, 0], uFogC: [0, 0, 0], uFogAt: [0, 0, 0, 0], uBeam: [0, 0, 0], uBeamC: [0, 0, 0], uSpeck: [0, 0, 1, 0], uSpeckC: [0, 0, 0], uSpeckAt: new Float32Array(6), uGlit: 0, uNearAt: [0, 0], uShadow: 0, uLight: [1, 0], uFlash: 0, uLine: 0, uBolts: 0, uBolt: new Float32Array(BOLTS * 4), uBoltW: new Float32Array(BOLTS), uBoltC: [0, 0, 0], uBoltBox: [0, 0, 0, 0] });
+export const airUniforms = () => ({ uAir: [0, 0, 0, 0], uFree: [0, 0], uBlank: new Uint32Array(8), uLite: false, uSky: [0, 0], uSkyC: new Float32Array(9), uSkyAt: [0, 0, 0, 0], uStarAt: new Float32Array(6), uPlanet: [0, 0, 1, 0], uPlanetC: new Float32Array(6), uFog: [0, 0], uFogC: [0, 0, 0], uFogAt: [0, 0, 0, 0], uBeam: [0, 0, 0], uBeamC: [0, 0, 0], uSpeck: [0, 0, 1, 0], uSpeckC: [0, 0, 0], uSpeckAt: new Float32Array(6), uGlit: 0, uNearAt: [0, 0], uShadow: 0, uLight: [1, 0], uFlash: 0, uLine: 0, uBolts: 0, uBolt: new Float32Array(BOLTS * 4), uBoltW: new Float32Array(BOLTS), uBoltC: [0, 0, 0], uBoltBox: [0, 0, 0, 0] });
 export function setAir(u, S, lite) {
-  const v = (k, x) => { u[k].value = x; }; v('uAir', [S.on, S.dim, S.time, 0]); v('uFree', S.free); v('uLite', !!lite); v('uSky', S.sky); v('uSkyC', S.skyC); v('uSkyAt', S.skyAt); v('uStarAt', S.starAt); v('uPlanet', S.planet); if (S.planetC) v('uPlanetC', S.planetC); v('uFog', S.fog); v('uFogC', S.fogC); v('uFogAt', S.fogAt); v('uBeam', S.beam); v('uBeamC', S.beamC); v('uSpeck', S.speck); v('uSpeckC', S.speckC); v('uSpeckAt', S.speckAt);
+  const v = (k, x) => { u[k].value = x; }; v('uAir', [S.on, S.dim, S.time, 0]); v('uFree', S.free); v('uBlank', S.blank); v('uLite', !!lite); v('uSky', S.sky); v('uSkyC', S.skyC); v('uSkyAt', S.skyAt); v('uStarAt', S.starAt); v('uPlanet', S.planet); if (S.planetC) v('uPlanetC', S.planetC); v('uFog', S.fog); v('uFogC', S.fogC); v('uFogAt', S.fogAt); v('uBeam', S.beam); v('uBeamC', S.beamC); v('uSpeck', S.speck); v('uSpeckC', S.speckC); v('uSpeckAt', S.speckAt);
   v('uGlit', lite ? 0 : S.glit); v('uNearAt', S.nearAt); v('uShadow', S.shadow); v('uLight', S.light); v('uFlash', S.flash); v('uLine', S.line); v('uBolts', S.flash > 0 ? S.bolts : 0); if (S.flash > 0) { v('uBolt', S.bolt); v('uBoltW', S.boltW); v('uBoltBox', S.boltBox); } v('uBoltC', S.boltC);
 }
 
@@ -155,6 +164,8 @@ void main() {
 }`;
 
 export const AIR_FS = BASE + `
+uniform uvec4 uBlank[2];
+bool bare(float at) { int y = int(at); return y >= 0 && y < 256 && (uBlank[y >> 7][(y >> 5) & 3] >> uint(y & 31) & 1u) == 1u; } // a black line: see blank()
 uniform sampler2D tVeilA, tVeilB, tVeilC;
 uniform vec2 uStarAt[3]; uniform vec3 uPlanetC[2]; uniform vec3 uFogC, uBeamC; uniform vec4 uSpeck; uniform vec3 uSpeckC; uniform vec2 uSpeckAt[3];
 uniform float uGlit, uFlash, uLine; uniform vec2 uNearAt; uniform int uBolts; uniform vec4 uBolt[${BOLTS}]; uniform float uBoltW[${BOLTS}]; uniform vec3 uBoltC; uniform vec4 uBoltBox;
@@ -205,18 +216,19 @@ void air(vec2 p, inout vec3 back, inout vec4 b, inout vec4 a, inout vec4 s) {
   // the soft part: see VEIL_FS. The shadow and the light on the scenery go along with it
   vec2 at = vec2(p.x, uSize.y - p.y) / uSize; vec4 vA = vec4(0.0), vB = vec4(0.0), vC = vec4(0.0);
   vec3 k = back; vec4 B = b, A = a; float near = max(back.r, max(back.g, back.b)), open = 1.0 - smoothstep(0.08, 0.3, near);
-  bool seen = a.a < 1.0, deep = seen && b.a < 1.0 && open > 0.0; // each picture is only read where it shows
+  if (bare(p.y)) { if (max(a.r, max(a.g, a.b)) < 0.1) A = vec4(0.0); if (max(b.r, max(b.g, b.b)) < 0.1) B = vec4(0.0); if (near < 0.1) { k = vec3(0.0); open = 1.0; } }
+  bool seen = A.a < 1.0, deep = seen && B.a < 1.0 && open > 0.0; // each picture is only read where it shows
   if (deep && uSky.x > 0.0 || seen && uFog.x > 0.0) vA = texture(tVeilA, at); if (uLight.y > 0.0 || seen && uShadow > 0.0 && !uWay) vB = texture(tVeilB, at);
   if (uBeam.x > 0.0 || uFog.y > 0.0 || deep && uPlanet.w > 0.5) vC = texture(tVeilC, at);
   if (deep) k += space(p, vA.rgb * vA.rgb * 2.0, (vC.b - 0.5) * 6.0) * dim * open;
-  if (uLight.x < 1.0 || uLight.y > 0.0) { vec3 L = vB.rgb * vB.rgb * 4.0 * uLight.y; B.rgb *= uLight.x + 0.06 + L * 1.25; B.rgb += L * 0.035 * b.a; A.rgb *= uLight.x + 0.08 + L * 1.35; k += L * 0.055 * open; }
+  if (uLight.x < 1.0 || uLight.y > 0.0) { vec3 L = vB.rgb * vB.rgb * 4.0 * uLight.y; B.rgb *= uLight.x + 0.06 + L * 1.25; B.rgb += L * 0.035 * B.a; A.rgb *= uLight.x + 0.08 + L * 1.35; k += L * 0.055 * open; }
   if (uFlash > 0.0) { B.rgb *= 1.0 + 0.45 * uFlash; A.rgb *= 1.0 + 0.2 * uFlash; }
   if (uShadow > 0.0 && seen) { float d = 1.0 - uShadow * (uWay ? texture(tVeilB, vec2(p.x - to.x, uSize.y - p.y + to.y) / uSize).a : vB.a); k *= d; B.rgb *= d; }
-  if (uFog.x > 0.0) { float f = vA.a * 0.62 * uFog.x; f = min(f, 0.9); vec3 c = uFogC * 0.62 * dim * (1.0 + 0.5 * uFlash); k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * b.a; }
-  if (uBeam.x > 0.0) { float r = vC.g / 0.7 * uBeam.x; vec3 c = uBeamC * r * 0.34 * dim; k += c; B.rgb += c * b.a; A.rgb += c * 0.4 * a.a; }
-  if (uFog.y > 0.0) { float f = min(0.6, vC.r * 0.42 * uFog.y); vec3 c = uFogC * dim; k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * b.a; A.rgb = A.rgb * (1.0 - f) + c * f * a.a; f *= 0.35 * on; s.rgb = s.rgb * (1.0 - f) + c * f * s.a; }
-  if (uGlit > 0.0) { float g = sparkle(p, to) * dim; A.rgb += g * a.a; B.rgb += g * 0.5 * b.a; k += g * 0.5; }
-  if (uSpeck.y > 0.0) { vec3 c = floating(p) * dim; k += c; B.rgb += c * b.a; A.rgb += c * a.a; }
+  if (uFog.x > 0.0) { float f = vA.a * 0.62 * uFog.x; f = min(f, 0.9); vec3 c = uFogC * 0.62 * dim * (1.0 + 0.5 * uFlash); k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * B.a; }
+  if (uBeam.x > 0.0) { float r = vC.g / 0.7 * uBeam.x; vec3 c = uBeamC * r * 0.34 * dim; k += c; B.rgb += c * B.a; A.rgb += c * 0.4 * A.a; }
+  if (uFog.y > 0.0) { float f = min(0.6, vC.r * 0.42 * uFog.y); vec3 c = uFogC * dim; k = k * (1.0 - f) + c * f; B.rgb = B.rgb * (1.0 - f) + c * f * B.a; A.rgb = A.rgb * (1.0 - f) + c * f * A.a; f *= 0.35 * on; s.rgb = s.rgb * (1.0 - f) + c * f * s.a; }
+  if (uGlit > 0.0) { float g = sparkle(p, to) * dim; A.rgb += g * A.a; B.rgb += g * 0.5 * B.a; k += g * 0.5; }
+  if (uSpeck.y > 0.0) { vec3 c = floating(p) * dim; k += c; B.rgb += c * B.a; A.rgb += c * A.a; }
   k += grain(); // no bands in the dark
   back = mix(back, k, on); b = mix(b, B, on); a = mix(a, A, on);
 }`;
