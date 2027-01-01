@@ -97,7 +97,8 @@ async function openRom(name, bytes) {
 }
 const own = (pack, bytes) => ({ id: 'mine:' + pack.json.id, name: pack.json.name, author: pack.json.author, version: pack.json.version, licence: pack.json.licence, style: pack.json.style, coverage: pack.json.coverage, stages: pack.json.stages, cheats: pack.json.cheats, addon: pack.json.addon?.name, cartridge: !!pack.json.addon?.rom, exact: pack.json.roms.some(r => r.sha256 === S.rom.sha), mine: true, pack, bytes });
 function remember(d) { S.mem = { ...S.mem, ...d }; return db.put('games', S.rom.sha, S.mem).catch(() => {}); }
-async function keepSram() { if (!S.rom || !engine.loaded) return; const d = await engine.call('sram').catch(() => null); if (d && d.some(v => v !== 0xff && v)) await remember({ sram: d }); }
+async function keepSram() { if (!S.rom || !engine.loaded) return; const d = await engine.call('sram').catch(() => null), was = S.mem?.sram; if (d && d.some(v => v !== 0xff && v) && !(was?.length === d.length && d.every((v, i) => v === was[i]))) await remember({ sram: d }); }
+setInterval(() => { if (engine.running && !engine.reel) keepSram(); }, 4000); // a browser that is closed gives no time for it
 
 async function openFiles(files) {
   if (!files.length) return;
@@ -196,11 +197,11 @@ for (const o of document.querySelectorAll('.opts')) { addEventListener('click', 
    What an add-on brings comes after them. Some add-ons are there in HD only. */
 function stages() {
   if (!S.rom) return []; const p = studio.p?.rom.sha256 === S.rom.sha ? studio.p : null, l = [...S.options.filter(o => o.exact).map(o => o.stages || o.pack?.json.stages), ...S.index.starters.filter(s => s.roms.some(r => r.sha256 === S.rom.sha)).map(s => s.stages), p && (p.stages || stagesFrom(p.segs, p.known?.levels))].filter(Boolean);
-  const best = l.sort((a, b) => b.list.length - a.list.length)[0], add = engine.added && engine.addon ? readAddon(engine.addon) : null, of = (s, hd) => s ? s.list.map(({ name, value }) => ({ name, value, hd, way: s })) : []; return [...of(best, false), ...of(add?.stages, hdOnly(add))];
+  const best = l.sort((a, b) => b.list.length - a.list.length)[0], add = engine.added && engine.addon ? readAddon(engine.addon) : null, of = (s, hd, whole) => s ? s.list.map(({ name, value }) => ({ name, value, hd, way: s, whole })) : []; if (engine.whole && add?.rom?.stages) return of(add.rom.stages, false, true); /* the cartridge of its own knows the way to all of them */ return [...of(best, false), ...of(add?.stages, hdOnly(add))];
 }
-async function startAt({ name, value, hd, way }) {
+async function startAt({ name, value, hd, way, whole }) {
   const cover = $('#cover'); cover.hidden = false; cover.firstElementChild.textContent = `Going to ${name}`; if (hd && S.mode === 'classic') setMode('hd');
-  try { const sram = await engine.call('sram').catch(() => null); if (!await engine.jump(stageRec(way, value), way.to, true)) return; if (sram?.some(v => v !== 0xff && v)) await engine.call('setSram', { data: sram }); } finally { cover.hidden = true; } /* a saved game stays */
+  try { const sram = await engine.call('sram').catch(() => null); const kept = sram?.some(v => v !== 0xff && v), rec = stageRec(way, value); if (whole) rec.begin = { whole, ...(kept ? { sram } : {}) }; if (!await engine.jump(rec, way.to, true)) return; if (kept && !whole) await engine.call('setSram', { data: sram }); } finally { cover.hidden = true; } /* a saved game stays */
   $('#screen').focus(); engine.play();
 }
 const stageButtons = then => stages().map(s => h('button', { onclick: then(() => startAt(s)) }, s.name, s.hd ? h('small', {}, ' in HD') : null));
@@ -257,10 +258,14 @@ engine.addEventListener('slower', () => phone || toast('This device is a bit slo
 engine.addEventListener('blocky', () => { $('#soft').checked = false; toast('This device is a bit slow for smooth pixels, so they are off now. You can switch them on again.'); });
 engine.addEventListener('jumpy', () => { $('#smooth').checked = false; toast('This device is a bit slow for smooth motion, so it is off now. You can switch it on again.'); }); // not remembered: next time it may do
 engine.addEventListener('bare', () => { $('#air').checked = false; toast('This device is a bit slow for the atmosphere of this remaster, so it is off now. You can switch it on again.'); });
+engine.addEventListener('later', () => toast(`This remaster has its own menu for the game. ${phone ? 'Restart the game' : 'Choose Start at, then The beginning'} to see it.`));
 engine.addEventListener('trouble', e => toast(e.detail, true));
 addEventListener('keydown', e => { if (!S.rom || S.view === 'about' || S.view === 'welcome' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, textarea, select')) return; if (e.code === 'KeyH' && !e.repeat) setMode(S.mode === 'hd' ? 'classic' : 'hd'); if (e.code === 'KeyP' && !e.repeat) engine.toggle(); if (e.code === 'Period') engine.step(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { S.auto = engine.running; engine.stop(); keepSram(); } else if (S.auto) engine.play(); });
 engine.input.bind($('#pad'));
+// One gamepad and a keyboard are enough for two players
+function tellPads() { const n = [...navigator.getGamepads?.() || []].filter(g => g?.connected).length; $('#guest').hidden = n !== 1; $('#guest').textContent = engine.input.guest ? 'Your gamepad is player 2 now. Make it player 1' : 'Make your gamepad player 2'; }
+for (const n of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(n, tellPads); $('#guest').onclick = () => { engine.input.guest = !engine.input.guest; tellPads(); $('#screen').focus(); };
 const split = $('#split'), at = x => { const v = Math.max(0, Math.min(100, x)); $('#screen').style.setProperty('--x', v + '%'); split.setAttribute('aria-valuenow', Math.round(v)); };
 split.onpointerdown = e => split.setPointerCapture(e.pointerId); split.onpointermove = e => { if (split.hasPointerCapture(e.pointerId)) { const r = $('#screen').getBoundingClientRect(); at((e.clientX - r.left) / r.width * 100); } };
 split.onkeydown = e => { const d = { ArrowLeft: -2, ArrowRight: 2 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); at(+split.getAttribute('aria-valuenow') + d); } };

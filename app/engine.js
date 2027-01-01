@@ -3,7 +3,7 @@ import { Capture } from './capture.js';
 import { Compositor } from './hd/compositor.js';
 import { Matcher } from './hd/matcher.js';
 import { Atmosphere } from './hd/atmosphere.js';
-import { whenTrue, channelMask, readAddon } from './hd/pack.js';
+import { whenTrue, channelMask, readAddon, hdOnly } from './hd/pack.js';
 import { Input } from './input.js';
 import { Area } from './area.js';
 import { Pace } from './pace.js';
@@ -116,10 +116,10 @@ export class Engine extends EventTarget {
   // stays in the cartridge until the game is opened again, because the game may be in the middle of it. It only gets no
   // new chances: from then on it is as in Classic.
   async addOn(stack) {
-    const s = stack.find(s => s.exact && s.pack.json.addon), addon = s ? new Uint8Array(await (await s.pack.file(s.pack.json.addon.file)).arrayBuffer()) : null; if (addon) readAddon(addon);
-    this.added = !!addon; if (addon && this.loaded) await this.putIn(addon);
+    const s = stack.find(s => s.exact && s.pack.json.addon), addon = s ? new Uint8Array(await (await s.pack.file(s.pack.json.addon.file)).arrayBuffer()) : null; 
+    this.added = !!addon; const a = addon && readAddon(addon); this.whole = !!a?.rom && !this.studio && !hdOnly(a); if (addon && this.loaded && await this.putIn(addon) === 'later') this.emit('later');
   }
-  async putIn(addon) { await this.pending; if (await this.call('addon', { addon })) this.matcher.reset(); this.addon = addon; }
+  async putIn(addon) { await this.pending; const r = await this.call('addon', { addon, as: this.whole }); if (r) this.matcher.reset(); this.addon = addon; return r; }
   // How many pixels are drawn for one of the game: no more than the art has, the screen shows, or this device can do.
   fit(w = this.c?.w, h = this.c?.h) {
     const l = this.stack.map(s => s.pack.json.scale), full = Math.max(this.soft ? 3 : 2, Math.min(4, ...l, l.length || this.soft ? 4 : 2)), r = this.classic.getBoundingClientRect(), dots = (globalThis.devicePixelRatio || 1) * Math.max(r.width / w, r.height / h);
@@ -136,8 +136,8 @@ export class Engine extends EventTarget {
   // bytes of memory, as [address, value]. on: kept that way while somebody plays. off: written once
   setCheats(on, off = []) { return this.call('cheats', { on, off }); }
   setVolume(v) { this.volume = v; if (this.gain) this.gain.gain.value = v; this.music.forEach(t => { t.el.volume = Math.min(1, (t.m.volume ?? 1) * v); }); }
-  async saveState() { return { state: await this.call('save'), addon: this.addon }; }
-  async loadState({ state, addon }) { await this.calm(); await this.pending; if (addon) await this.putIn(addon); await this.call('load', { state }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
+  async saveState() { return { state: await this.call('save'), addon: this.addon, whole: await this.call('isWhole') }; }
+  async loadState({ state, addon, whole }) { await this.calm(); await this.pending; if (addon) await this.putIn(addon); await this.call('load', { state, whole }); this.matcher.reset(); this.out.port.postMessage('clear'); if (!this.running) await this.look(); }
   async reset() { await this.calm(); await this.pending; await this.call('reset'); this.matcher.reset(); }
   // A trip to another moment has the game to itself. Of several, the last one counts. True when it got there.
   async trip(f) {

@@ -3,6 +3,7 @@ import { splitRom, readAddon, whenTrue, CART } from './hd/pack.js';
 const ERR = 8; // WASI "bad file": the core never needs a real file system
 
 export const BUTTONS = { up: 1, down: 2, left: 4, right: 8, b: 0x10, c: 0x20, a: 0x40, start: 0x80, z: 0x100, y: 0x200, x: 0x400, mode: 0x800 };
+const SAVES = 0x1b0; // where a cartridge says that it can save
 export const STATE_SIZE = 0xfd000;
 
 // A recording's list of memory changes: [first frame, frame after the last, address, value].
@@ -45,11 +46,13 @@ export async function createCore(wasm) {
   };
   const { module, instance } = await WebAssembly.instantiate(wasm, { wasi_snapshot_preview1: wasi });
   let hacks = new Map(), was = new Map(); // what cheats want in the cartridge for the next frame, and what was there before
+  let own = [], full = false; // what an add-on only changes in the cartridge of its own, and whether that is the one that runs
   let chart = null, live = [], extra = true; // the places in the cartridge that an add-on changes under a condition, and whether HD is on
   let x = instance.exports, used = false, mask = 0, on = 1, moments = null;
   x._initialize();
   const mem = () => new Uint8Array(x.memory.buffer);
   const peek = new Proxy({}, { get: (_, a) => mem()[x.rm_ram() + (a ^ 1)] }); // work memory, one byte at a time
+  const put = (p, on) => { p.on = on; const m = mem(), at = x.rm_mem(2); (on ? p.data : p.was).forEach((v, i) => { m[at + ((p.at + i) ^ 1)] = v; }); };
   const layout = {};
   ['base', 'size', 'lines', 'slots', 'obj', 'sat', 'screen', 'hash', 'vram', 'cram'].forEach((n, i) => { layout[n] = x.rm_cap(i); });
 
@@ -57,10 +60,11 @@ export async function createCore(wasm) {
     layout,
     // rom: the cartridge, or one with an add-on (joinRom in hd/pack.js)
     start(all, rate = 48000, region = 0) {
-      let { rom, addon } = splitRom(all); live = []; extra = true; hacks = new Map(); was = new Map();
+      let { rom, addon } = splitRom(all); live = []; own = []; full = false; extra = true; hacks = new Map(); was = new Map();
       if (addon) {
-        const { size, parts } = readAddon(addon), full = new Uint8Array(Math.max(size, rom.length)).fill(0xff); full.set(rom); for (const p of parts) if (!p.when) full.set(p.data, p.at);
-        live = parts.filter(p => p.when).map(p => ({ ...p, was: full.slice(p.at, p.at + p.data.length), on: false })); rom = full;
+        const { size, parts, rom: whole } = readAddon(addon), all = new Uint8Array(Math.max(size, rom.length)).fill(0xff); all.set(rom); for (const p of parts) if (!p.when) all.set(p.data, p.at);
+        for (const p of whole?.parts || []) if (p.at === SAVES) all.set(p.data, p.at); // the emulator looks once whether there is memory for saved games
+        const keep = p => ({ ...p, was: all.slice(p.at, p.at + p.data.length), on: false }); live = parts.filter(p => p.when).map(keep); own = (whole?.parts || []).map(keep); rom = all;
       }
       // every game gets a fresh emulator: the smallest leftover from the one before would let recordings drift
       if (used) { x = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi }).exports; x._initialize(); } used = true;
@@ -70,8 +74,13 @@ export async function createCore(wasm) {
       if (!hz) throw new Error('The emulator could not read this ROM');
       x.rm_mute(mask); x.rm_capture(on); moments = machine(x); chart = addon ? chartOf(this.save(), rom.length) : null; return hz;
     },
+    // How a game or a piece of a recording starts, besides its buttons. whole: with the add-on as the cartridge of its
+    // own (buildRom in hd/pack.js), where all of it is there all the time. Call it before the first frame.
+    begin(b) { this.whole(!!b?.whole); if (b?.sram) this.setSram(b.sram); if (b?.state) this.load(b.state); },
+    whole(on) { on = on && own.length > 0; if (on === full) return; full = on; if (on) for (const p of [...live, ...own]) put(p, true); else for (const p of [...own, ...live]) put(p, false); },
+    get isWhole() { return full; },
     frame(p1 = 0, p2 = 0, skip = 0) {
-      for (const p of live) { const on = p.when.some(w => w === 'hd' ? extra : whenTrue(w, peek, true)); if (on !== p.on) { p.on = on; const m = mem(), at = x.rm_mem(2); (on ? p.data : p.was).forEach((v, i) => { m[at + ((p.at + i) ^ 1)] = v; }); } }
+      if (!full) for (const p of live) { const on = p.when.some(w => w === 'hd' ? extra : whenTrue(w, peek, true)); if (on !== p.on) put(p, on); }
       if (hacks.size || was.size) { // the cartridge is only different in the frames for which a cheat asks for it
         const m = mem(), at = x.rm_mem(2); for (const [a, v] of was) if (!hacks.has(a)) { m[at + (a ^ 1)] = v; was.delete(a); }
         for (const [a, v] of hacks) { const i = at + (a ^ 1); if (!was.has(a)) was.set(a, m[i]); m[i] = v; } hacks.clear();
@@ -106,9 +115,9 @@ export async function createCore(wasm) {
     // it goes on without the slightest difference. Only for this run of the game. Pages that did not change since
     // the moment before are shared, so many of them fit in memory.
     snap() {
-      const m = moments, live = track(m); m.pages.forEach((p, i) => { if (differs(live, p, m.last[i], 0)) m.last[i] = live.slice(p, p + PAGE); }); return m.last.slice();
+      const m = moments, live = track(m); m.pages.forEach((p, i) => { if (differs(live, p, m.last[i], 0)) m.last[i] = live.slice(p, p + PAGE); }); const s = m.last.slice(); s.whole = full; return s;
     },
-    restore(s) { const m = moments, live = track(m); m.pages.forEach((p, i) => { const w = s[i] || m.base.subarray(m.at.get(p), m.at.get(p) + PAGE); live.set(w, p); m.last[i] = s[i] || w.slice(); }); },
+    restore(s) { this.whole(!!s.whole); const m = moments, live = track(m); m.pages.forEach((p, i) => { const w = s[i] || m.base.subarray(m.at.get(p), m.at.get(p) + PAGE); live.set(w, p); m.last[i] = s[i] || w.slice(); }); },
     // A quick look ahead: recall() goes back to where mark() was, as if nothing happened. There is one such moment.
     mark() {
       const m = moments, live = new Uint8Array(m.words().buffer); if (!m.runs) { m.runs = []; let from = -1, to = -1; for (const p of [...m.at.keys()].map(p => p * 4)) { if (p !== to) { if (from >= 0) m.runs.push([from, to]); from = p; } to = p + PAGE * 4; } m.runs.push([from, to]); const c = [layout.base, layout.base + layout.size]; m.runs.push(c); m.copy = new Uint8Array(m.runs.reduce((n, [a, b]) => n + b - a, 0)); }

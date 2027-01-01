@@ -132,6 +132,8 @@ The file is `RMADDON1`, then zlib data: the length of a list (four bytes, big-en
 
 An add-on can also become a ROM of its own, for flash cartridges and other emulators. Then its list has `rom`, with the `name` of the cartridge (48 capitals at most) and the name of the `file`, and `addon` in `pack.json` gets `"rom": true`. The site shows **Download extended ROM**, and makes it in the browser from the player's own ROM. Nothing helps the game there, so parts with a `when` are in it all the time: their code has to look at the rule itself. Parts that are only for this ROM, such as a menu to choose a level, have `"rom": true`. `buildRom` in `app/hd/pack.js` puts it together and corrects the size and the checksum.
 
+People who play on the site get the same: the game starts as that ROM, with its menu, in Classic and in HD, so they can try everything before they download it. The Studio and old recordings keep the game without the parts for the ROM. `rom` can hold [`stages`](#stages) of its own, the way to every level through its menu, for the Start at button.
+
 Recordings always run as in HD. Add-ons that leave the timing of the game alone keep old recordings valid. Only publish what you made yourself or have permission for: an add-on is part of the public remaster.
 
 ## stages

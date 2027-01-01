@@ -1,19 +1,21 @@
 import { BUTTONS as B } from './core.js';
 const KEYS = { ArrowUp: B.up, ArrowDown: B.down, ArrowLeft: B.left, ArrowRight: B.right, KeyZ: B.a, KeyX: B.b, KeyC: B.c, KeyA: B.x, KeyS: B.y, KeyD: B.z, Enter: B.start, ShiftRight: B.mode };
+// a second player on the same keyboard
+const SECOND = { KeyI: B.up, KeyK: B.down, KeyJ: B.left, KeyL: B.right, KeyV: B.a, KeyB: B.b, KeyN: B.c, KeyM: B.start };
 // standard gamepad layout: the three face buttons in a row are X, A, B on an Xbox pad
 const PAD = [B.b, B.c, B.a, B.y, B.x, B.z, 0, 0, B.mode, B.start, 0, 0, B.up, B.down, B.left, B.right];
 
 export class Input {
   constructor() {
-    this.keys = 0; this.touch = 0; this.enabled = true;
+    this.keys = 0; this.keys2 = 0; this.touch = 0; this.enabled = true; this.guest = false; /* the only gamepad is for the second player */
     const typing = e => e.target.closest?.('input, textarea, select, dialog');
-    addEventListener('keydown', e => { if (!this.enabled || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return; const k = KEYS[e.code]; if (!k || (e.code === 'Enter' && e.target.closest?.('button, a, summary'))) return; this.keys |= k; e.preventDefault(); });
-    addEventListener('keyup', e => { this.keys &= ~(KEYS[e.code] || 0); });
-    addEventListener('blur', () => { this.keys = 0; this.touch = 0; });
+    addEventListener('keydown', e => { if (!this.enabled || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return; const k = KEYS[e.code], k2 = SECOND[e.code]; if (k2) this.keys2 |= k2; if (!k || (e.code === 'Enter' && e.target.closest?.('button, a, summary'))) return; this.keys |= k; e.preventDefault(); });
+    addEventListener('keyup', e => { this.keys &= ~(KEYS[e.code] || 0); this.keys2 &= ~(SECOND[e.code] || 0); });
+    addEventListener('blur', () => { this.keys = 0; this.keys2 = 0; this.touch = 0; });
   }
   read() {
-    const out = [this.enabled ? this.keys | this.touch : 0, 0]; let n = 0;
-    for (const g of navigator.getGamepads?.() || []) { if (!g || !g.connected || n > 1) continue; let v = 0; g.buttons.forEach((b, i) => { if (b.pressed) v |= PAD[i] || 0; }); const [x, y] = g.axes; if (x < -0.5) v |= B.left; if (x > 0.5) v |= B.right; if (y < -0.5) v |= B.up; if (y > 0.5) v |= B.down; out[n++] |= v; }
+    const out = [this.enabled ? this.keys | this.touch : 0, this.enabled ? this.keys2 : 0], all = [...navigator.getGamepads?.() || []]; let n = this.guest && all.filter(g => g?.connected).length === 1 ? 1 : 0;
+    for (const g of all) { if (!g || !g.connected || n > 1) continue; let v = 0; g.buttons.forEach((b, i) => { if (b.pressed) v |= PAD[i] || 0; }); const [x, y] = g.axes; if (x < -0.5) v |= B.left; if (x > 0.5) v |= B.right; if (y < -0.5) v |= B.up; if (y > 0.5) v |= B.down; out[n++] |= v; }
     return out.map(v => { if ((v & 3) === 3) v &= ~3; if ((v & 12) === 12) v &= ~12; return v; });
   }
   // On-screen controls for phones. A thumb rarely stays inside the lines: whoever starts on the cross keeps steering

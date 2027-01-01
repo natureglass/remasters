@@ -164,7 +164,7 @@ export class Explorer {
   /* a person playing --------------------------------------------------------------- */
   // Goes along with what somebody plays, in pieces of the same length for every explorer.
   follow(pads, set, begin, clock) {
-    if (begin) { const { core } = this; core.restore(this.ids.get('root').snap); if (begin.sram) core.setSram(begin.sram); if (begin.state) core.load(begin.state); this.at = this.root(begin); }
+    if (begin) { const { core } = this; core.restore(this.ids.get('root').snap); core.begin(begin); this.at = this.root(begin); }
     else this.at ??= this.ids.get('root');
     this.goto(this.at); this.core.clock(clock); const cheat = pokes(set, this.core.poke); this.fresh = []; this.shown = null; let last = null; pads.forEach((p, i) => { cheat(i); const look = i % LOOK === LOOK - 1; this.step(p, look, i % LOOK === LOOK - 2); if (look) { last = this.look(); this.elsewhere(last); } if (p) this.like.push(p & 0xffff); });
     this.at = this.branch(this.at, pads, set, { id: 'you' + (this.yours = (this.yours || 0) + 1), user: true, view: last, gain: 5, ...(clock ? { clock } : {}) }); this.trim();
