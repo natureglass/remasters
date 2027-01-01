@@ -146,16 +146,16 @@ export class Matcher {
       // Rooms are often built from the same bricks, so looking alike is not enough: nearly every tile must
       // be where the painted room has it. Otherwise the whole background stays original, never a mixture.
       const prev = this.where.get(p); let best = null, at = -1; // at: how much agrees when the screen is leaving this map, which may go on in the next
-      if (prev && whenTrue(prev.S.s.when, this.ram, prev.S.pack.exact)) { let f = place(list, prev.S, prev.f); if (!f || f.score < KEEP || (f.outside > list.solid * 0.02 && (c.frame % 4 === 0 || f.known <= list.solid * 0.6))) { const g = place(list, prev.S, null); if (g && (!f || g.hit > f.hit)) f = g; } /* some games redraw their map with a jump, and many far layers repeat */ if (f && f.score >= KEEP && f.known > list.solid * 0.5) { best = { S: prev.S, f }; at = f.outside > list.solid * 0.02 ? f.hit : -1; } else if (f && f.score > 0.8 && prev.good > 60 && (prev.bad || 0) < 6) best = { S: prev.S, f, bad: (prev.bad || 0) + 1 }; /* caught in the middle of redrawing: it gets a few frames */ else if (f && f.score > 0.6 && f.score < KEEP) (this.wrong[p] ??= new Map()).set(prev.S, c.frame); } // drifted apart: another room that looked the same (a sudden cut scores far lower)
+      if (prev && whenTrue(prev.S.s.when, this.ram, prev.S.pack.exact)) { let f = place(list, prev.S, prev.f); if (!f || f.score < KEEP || (f.outside > list.solid * 0.02 && ((prev.lost = (prev.lost || 0) + 1) % 4 === 1 || (f.known <= list.solid * 0.6 && !prev.S.s.part)))) { const g = place(list, prev.S, null); if (g && (!f || g.hit > f.hit)) f = g; } /* some games redraw their map with a jump, and many far layers repeat */ if (f && f.score >= KEEP && f.known > (prev.S.s.part ? 16 : list.solid * 0.5)) { best = { S: prev.S, f }; at = f.outside > list.solid * 0.02 ? f.hit : -1; } else if (f && f.score > 0.8 && prev.good > 60 && (prev.bad || 0) < 6) best = { S: prev.S, f, bad: (prev.bad || 0) + 1 }; /* caught in the middle of redrawing: it gets a few frames */ else if (f && f.score > 0.6 && f.score < KEEP) (this.wrong[p] ??= new Map()).set(prev.S, c.frame); } // drifted apart: another room that looked the same (a sudden cut scores far lower)
       if ((!best && (c.frame - (this.tried[p] ?? -9) >= 4 || prev)) || (at >= 0 && c.frame - (this.tried[p] ?? -9) >= 4)) {
         this.tried[p] = c.frame;
         for (const S of this.scenes) {
           if (S === best?.S || S.s.plane !== plane || c.frame - (this.wrong[p]?.get(S) ?? -999) < 600 || !whenTrue(S.s.when, this.ram, S.pack.exact)) continue;
-          const f = place(list, S, null); if (f && f.score >= FIND && f.outside < list.solid * 0.01 && f.known > list.solid * 0.7 && f.hit > (best ? best.f.hit : 0)) best = { S, f }; /* the fullest match wins */
+          const f = place(list, S, null); if (f && f.score >= FIND && f.outside < list.solid * 0.01 && f.known > (S.s.part ? 40 : list.solid * 0.7) && f.hit > (best ? best.f.hit : 0)) best = { S, f }; /* the fullest match wins */
         }
       }
       if (!best) { this.where.delete(p); continue; }
-      best.good = prev?.S === best.S ? (best.bad ? prev.good : (prev.good || 0) + 1) : 0; this.where.set(p, best);
+      best.good = prev?.S === best.S ? (best.bad ? prev.good : (prev.good || 0) + 1) : 0; if (at >= 0 && prev) best.lost = prev.lost; this.where.set(p, best);
       const { S, f } = best, cells = [];
       for (const { b, R, dc } of f.bands) for (const q of b.row) { const C = q.i + dc, t = S.get(R, C); if (q.dot && !q.k) continue; /* a star in front of nothing: let the game draw it */ if (t === -2 && q.k) cells.push(q.cell, C, R, q.pal, 1); else if (t >= 0 && t === S.id(q)) cells.push(q.cell, C, R, q.pal, 0); }
       out[p] = { S, list: cells };

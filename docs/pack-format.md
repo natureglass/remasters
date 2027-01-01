@@ -106,7 +106,7 @@ Fades of the game fade it too. Players can switch it off under HD options. When 
 
 List backgrounds in the order of the game. The player gets the next ones in the list ready before they are needed. The Studio does this by itself.
 
-A whole area as one picture. `map` has `w * h` entries, each `tile * 4 + flips` pointing into `tiles`, `-1` for places that were never seen and `-2` for places that change during the game. The player finds the screen on this map by comparing tiles, so no level data is needed. `plane` is `A` (near), `B` (far) or `W` (fixed panel). `colors` has all four palettes. `scale` may be lower than the pack's for very large areas.
+A whole area as one picture. `map` has `w * h` entries, each `tile * 4 + flips` pointing into `tiles`, `-1` for places that were never seen and `-2` for places that change during the game. The player finds the screen on this map by comparing tiles, so no level data is needed. `plane` is `A` (near), `B` (far) or `W` (fixed panel). `colors` has all four palettes. `scale` may be lower than the pack's for very large areas. With `"part": true` the picture is only something that stands in the background, such as a guardian: everything around it is `-1` in the map and stays as the game has it.
 
 ## tiles
 
