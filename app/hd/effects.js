@@ -16,6 +16,7 @@ const moved = (f, t) => [(f.x || 0) * (t.fl & 1 ? -1 : 1), (f.y || 0) * (t.fl & 
 const GRACE = 4; // sprites flicker: only after this many frames without it, a sprite is really gone
 
 const smooth = f => f.effect === 'trail' && f.rough < 1 && f.angle === undefined; // a streak of light along the way
+const tip = (b, f) => b + (0.95 - b) * (f.square || 0); // square: 0 is a drop with a pointed tail, 1 a bar with a flat head that stays as wide as it is
 const shed = f => f.effect === 'trail';
 const speed = p => { const e = p.at(-1); let i = p.length - 2; while (i > 0 && e.at - p[i].at < 18) i--; return (e.s - p[i].s) / Math.max(1, e.at - p[i].at); }; // over a while, as games move things in steps
 const flies = (t, now) => t.path?.length > 1 && now - t.path.at(-1).at <= 12 && speed(t.path) > 0.4;
@@ -68,7 +69,7 @@ export class Effects {
   }
   // New settings for effects that are on the screen. all: every effect of the first pack, in the same order as before.
   retune(all) {
-    for (const t of [...this.tracks, ...this.gone]) t.fx = t.F.fx || []; for (const q of this.loose) if (!q.rank && all[q.group]) { q.c = all[q.group].rgb; if (q.even !== undefined) q.even = 1 - (all[q.group].rough ?? 1); }
+    for (const t of [...this.tracks, ...this.gone]) t.fx = t.F.fx || []; for (const q of this.loose) if (!q.rank && all[q.group]) { q.c = all[q.group].rgb; if (q.even !== undefined) { q.even = 1 - (all[q.group].rough ?? 1); q.square = all[q.group].square; } }
     for (const e of this.live) if (!e.track.F.rank && all[e.f.group]) { e.f = all[e.f.group]; e.time = e.f.time; e.r = e.f.most * 0.5 * e.f.size; }
   }
   start(f, t, now) { if (f.effect === 'explosion') this.live.push({ f, at: now, time: f.time, track: t, x: t.x, y: t.y, r: f.most * 0.5 * f.size, order: t.order, prio: t.prio, seed: t.seed * 7919 }); }
@@ -92,7 +93,7 @@ export class Effects {
     const lay = smooth(f) && flies(t, now), sum = lay ? (f.smoke === false || t.path.at(-1).at < now ? 0 : many) : smooth(f) && now - t.born < 8 ? 0 /* it didn't get going yet */ : many;
     for (let i = 0; i < sum; i++) {
       const id = t.seed * 7919 + now * 24 + i, back = t.fresh ? 0 : i / sum, x = t.x - (t.fresh ? 0 : t.x - t.px) * back + mx + dx * tail + (rnd(id, 1) - 0.5) * m * 0.3 * R, y = t.y - (t.fresh ? 0 : t.y - t.py) * back + my + dy * tail + (rnd(id, 2) - 0.5) * m * 0.3 * R, s = wild(0.65, 0.4 + 0.5 * rnd(id, 3));
-      if (!lay) this.loose.push({ rank: t.F.rank, group: f.group, shape: FIRE, even: 1 - R, at: now - back * n, time: f.time * wild(0.7, 0.4 + 0.35 * rnd(id, 4)), x, y, vx: dx * s + t.vx * 0.12, vy: dy * s + t.vy * 0.12, a: m * wild(1.15, 0.95), b: m * wild(0.2, 0.6), k: 1, c: f.rgb, seed: id & 0xffff, order: t.order, prio: t.prio });
+      if (!lay) this.loose.push({ rank: t.F.rank, group: f.group, shape: FIRE, even: 1 - R, at: now - back * n, time: f.time * wild(0.7, 0.4 + 0.35 * rnd(id, 4)), x, y, vx: dx * s + t.vx * 0.12, vy: dy * s + t.vy * 0.12, a: m * wild(1.15, 0.95), b: m * tip(wild(0.2, 0.6), f), k: 1, square: f.square, turn: Math.atan2(-dx, dy), c: f.rgb, seed: id & 0xffff, order: t.order, prio: t.prio });
       if (i % 2 === 0 && f.smoke !== false) this.loose.push({ rank: t.F.rank, group: f.group, shape: SMOKE, at: now - back * n, time: f.time * (0.8 + 0.5 * rnd(id, 5)), x: x + dx * m * 0.6, y: y + dy * m * 0.6, vx: dx * s * 0.7 + (rnd(id, 6) - 0.5) * 0.3, vy: dy * s * 0.7, a: m * 0.6, b: m * 1.9, k: 0.36, c: f.rgb, seed: id & 0xffff, order: t.order, prio: t.prio });
     }
     if (this.loose.length > 500) this.loose.splice(0, this.loose.length - 500);
@@ -109,7 +110,7 @@ export class Effects {
   streaks(now, out) {
     this.gone = this.gone.filter(t => now - t.seen < 3 + Math.max(...t.fx.map(f => smooth(f) ? f.time : 0))); const all = []; let sum = 0;
     for (const t of this.tracks) if (t.path?.length === 1 && now - t.born < 8 && now === t.seen) for (const f of t.fx) if (smooth(f) && f.hide) { // just fired, and nobody knows yet where it goes: a ball of light, or it would be missing
-      const m = Math.min(t.w, t.h) * f.size; this.particle({ shape: FIRE, even: 1, at: now, time: f.time, x: t.x, y: t.y, vx: 0, vy: 0, a: m * 1.15, b: m, k: 1.8, c: f.rgb, seed: 0, order: t.order, prio: t.prio }, now, out);
+      const m = Math.min(t.w, t.h) * f.size; this.particle({ shape: FIRE, even: 1, at: now, time: f.time, x: t.x, y: t.y, vx: 0, vy: 0, a: m * 1.15, b: m, k: 1.8 * (1 + 0.7 * (f.square || 0)), square: f.square, turn: 0, c: f.rgb, seed: 0, order: t.order, prio: t.prio }, now, out);
     }
     for (const t of [...this.tracks, ...this.gone]) if (t.path?.length > 1) for (const f of t.fx) if (smooth(f)) {
       const p = t.path, e = p.at(-1), R = f.rough, v = speed(p), late = Math.max(0, now - t.seen - 2, now - e.at - 8), m = Math.min(t.w, t.h) * f.size, gap = Math.max(0.8, m * (0.13 + 0.06 * R)), life = f.time * (0.7 - 0.125 * R), n = Math.floor(Math.min(e.s - p[0].s, v * (f.time * (0.7 + 0.05 * R) - late)) / gap) + 1;
@@ -123,7 +124,7 @@ export class Effects {
         const s = e.s - first - i * step; if (s < p[0].s) break; while (j > 1 && p[j - 1].s >= s) j--;
         const [x, y] = on(p, s, j), [bx, by] = on(p, Math.max(p[0].s, s - near), j), [ax, ay] = s - near < p[0].s ? on(p, Math.min(e.s, p[0].s + near), p.length - 1) : [x, y], d = Math.hypot(ax - bx, ay - by) || 1, dx = (bx - ax) / d, dy = (by - ay) / d;
         const id = t.seed * 7919 + (R < 0.3 ? i : Math.round(s / step)), tail = Math.abs(dx) * t.w * 0.42 + Math.abs(dy) * t.h * 0.42, a = (e.s - s) / v + late, time = f.time * wild(0.7, 0.4 + 0.35 * rnd(id, 4)); if (a >= time) continue;
-        const go = wild(0.65, 0.4 + 0.5 * rnd(id, 3)) - v * 0.12; this.particle({ shape: FIRE, even: 1 - R, at: now - a, time, x: x + mx + dx * tail + (rnd(id, 1) - 0.5) * m * 0.3 * R, y: y + my + dy * tail + (rnd(id, 2) - 0.5) * m * 0.3 * R, vx: dx * go, vy: dy * go, a: m * wild(1.15, 0.95), b: m * wild(0.2, 0.6), k, dim: 0.35, c: f.rgb, seed: id & 0xffff, order: t.order, prio: t.prio }, now, out);
+        const go = wild(0.65, 0.4 + 0.5 * rnd(id, 3)) - v * 0.12; this.particle({ shape: FIRE, even: 1 - R, at: now - a, time, x: x + mx + dx * tail + (rnd(id, 1) - 0.5) * m * 0.3 * R, y: y + my + dy * tail + (rnd(id, 2) - 0.5) * m * 0.3 * R, vx: dx * go, vy: dy * go, a: m * wild(1.15, 0.95), b: m * tip(wild(0.2, 0.6), f), k, dim: 0.35, square: f.square, turn: Math.atan2(-dx, dy), c: f.rgb, seed: id & 0xffff, order: t.order, prio: t.prio }, now, out);
       }
     }
   }
@@ -134,7 +135,7 @@ export class Effects {
     const L = (f.long ?? f.most * 2) * up, W = (f.wide ?? f.most * 0.9) * (0.5 + 0.5 * up), k = f.bend * 14, bx = -j.vx * k, by = -j.vy * k, cap = v => Math.max(-0.9 * L, Math.min(0.9 * L, v)), side = cap(by * dx - bx * dy), long = Math.max(L * 0.5, L + cap(bx * dx + by * dy) * 0.5), S = Math.ceil((Math.max(long, L) + W + Math.abs(side)) / 4 + 1) * 4, part = v => Math.max(0, Math.min(255, Math.round(v * 255)));
     out.push({ shape: JET, x: j.x + mx, y: j.y + my, w: S * 2, h: S * 2, age: (now % 7200) / 60, k: 1, turn: Math.atan2(dx, -dy), parts: [part(long / S), part(W / S), part(side / S * 0.5 + 0.5), part(f.rough)], c: f.rgb, seed: (t.seed * 7919) & 0x3ff, order: t.order, prio: t.prio, back: 1 });
   }
-  particle(q, now, out) { const a = now - q.at, u = a / q.time, d = (1 - 0.93 ** a) / 0.07, s = q.a + (q.b - q.a) * (RISE(u) + (u - RISE(u)) * (q.even || 0)); out.push({ shape: q.shape, x: q.x + q.vx * d, y: q.y + q.vy * d, w: s, h: s, age: 0.12 + 0.88 * u, k: q.k, dim: q.dim, turn: q.seed, even: q.even, c: q.c, seed: q.seed, order: q.order, prio: q.prio, back: 1 }); }
+  particle(q, now, out) { const a = now - q.at, u = a / q.time, d = (1 - 0.93 ** a) / 0.07, s = q.a + (q.b - q.a) * (RISE(u) + (u - RISE(u)) * (q.even || 0)); out.push({ shape: q.shape, x: q.x + q.vx * d, y: q.y + q.vy * d, w: s, h: s, age: 0.12 + 0.88 * u, k: q.k, dim: q.dim, turn: q.square ? q.turn : q.seed, even: q.even, square: q.square, c: q.c, seed: q.seed, order: q.order, prio: q.prio, back: 1 }); }
   glow(t, f, now, out) { const p = 0.86 + 0.14 * Math.sin((now + t.seed * 13) * 6.283 / f.time), k = (f.strength ?? 0.7) * p, s = f.size * 1.5, [mx, my] = moved(f, t); out.push({ shape: GLOW, x: t.x + mx, y: t.y + my, w: t.w * s + 10, h: t.h * s + 10, age: 0, k, turn: 0, c: f.rgb, seed: 0, order: t.order, prio: t.prio, back: 1 }); }
 }
 

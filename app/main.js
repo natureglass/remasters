@@ -1,11 +1,11 @@
 import { Engine } from './engine.js';
 import { CONFIG } from './config.js';
 import { loadIndex, forRom, forTitle, catalogue, version } from './library.js';
-import { normaliseRom, romInfo, openRomFile, openPackZip, openPackUrl, sha256, stageRec, stagesFrom, readAddon, hdOnly, openCodes } from './hd/pack.js';
+import { normaliseRom, romInfo, openRomFile, openPackZip, openPackUrl, sha256, stageRec, stagesFrom, readAddon, hdOnly, openCodes, buildRom } from './hd/pack.js';
 import { Studio } from './studio/ui.js';
 import * as db from './store.js';
 import { findReadme, readme } from './readme.js';
-import { h, $, toast, guard, pickFile } from './dom.js';
+import { h, $, toast, guard, pickFile, download } from './dom.js';
 
 const S = { rom: null, options: [], stack: [], view: 'welcome', index: { games: [], starters: [], cheats: [], reached: [] }, on: new Map() };
 const engine = new Engine($('#classic'), $('#hd'));
@@ -53,11 +53,22 @@ async function about(at) {
   if (box.dataset.id === at + p.version) return; box.dataset.id = at + p.version; document.title = `${p.name}: Remasters`;
   const v = p.votes || { up: 0, down: 0 }, n = v.up + v.down, facts = [`by ${p.author}`, `version ${p.version}`, `${p.coverage || 0}% finished`, n ? `liked by ${v.up} of ${n}` : null, p.licence].filter(Boolean), more = g.packs.filter(q => q !== p);
   const body = h('div', { class: 'readme' }, h('p', { role: 'status' }, 'Loading the description...')), mine = () => S.rom && p.roms.some(r => r.sha256 === S.rom.sha), go = () => h('div', { class: 'row' }, mine() ? h('button', { class: 'main', onclick: resume }, 'Back to the game') : start({ ...g, roms: p.roms }, p, p.id), isDemo(g) ? null : g.home ? h('a', { href: g.home, target: '_blank', rel: 'noopener' }, 'Get it from its maker') : find(g), p.discussion ? h('a', { href: p.discussion, target: '_blank', rel: 'noopener' }, 'Rate on GitHub') : null);
-  box.replaceChildren(h('div', { class: 'top' }, back, h('div', { class: 'what' }, h('p', { class: 'title' }, p.name), h('p', {}, `For ${g.title}, ` + facts.join(', ')), need({ ...g, roms: p.roms }), more.length ? h('p', {}, 'Other remasters of this game: ', more.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])) : null), go()), body);
+  const cart = p.cartridge ? h('div', { class: 'cart' }, h('p', {}, h('b', {}, 'For a real console'), ` This makes a ROM with ${p.addon} in it, for flash cartridges and other emulators. It has the original graphics. It is made on this device from your own ROM, and nothing is uploaded.`), h('button', { class: 'second', onclick: makeRom(p) }, 'Download extended ROM')) : null;
+  box.replaceChildren(h('div', { class: 'top' }, back, h('div', { class: 'what' }, h('p', { class: 'title' }, p.name), h('p', {}, `For ${g.title}, ` + facts.join(', ')), need({ ...g, roms: p.roms }), more.length ? h('p', {}, 'Other remasters of this game: ', more.map((q, i) => [i ? ', ' : '', h('a', { href: link(q) }, q.name)])) : null), go()), ...(cart ? [cart] : []), body);
   const plain = () => { const t = box.querySelector('.title'); t.replaceWith(h('h1', { class: 'title' }, p.name)); return h('div', { class: 'readme' }, p.preview ? h('p', {}, picture(p)) : null, p.about ? h('p', {}, p.about) : null, p.addon ? h('p', {}, `It adds: ${p.addon}.`) : null); };
   let show; try { const t = await findReadme(p.base); if (t) { show = await readme(t, { base: p.base, code: `${CONFIG.packsUrl}/blob/HEAD/${p.path}` }); box.append(h('div', { class: 'end' }, go())); } else show = plain(); } catch (e) { show = plain(); show.append(h('p', { class: 'fine' }, e.message)); box.dataset.id = ''; }
   body.replaceWith(show);
 }
+// The game with everything that the add-on brings, as a ROM of its own. Made here from your ROM, and never sent anywhere.
+const makeRom = o => guard(async () => {
+  let bytes = S.rom && (o.exact || o.roms?.some(r => r.sha256 === S.rom.sha)) ? S.rom.bytes : null;
+  if (!bytes) {
+    const [f] = await pickFile('.bin,.md,.gen,.smd,.zip'); if (!f) return; bytes = normaliseRom(openRomFile(f.name, new Uint8Array(await f.arrayBuffer())).bytes); const sha = await sha256(bytes);
+    if (!o.roms.some(r => r.sha256 === sha)) throw new Error(`This can only be made from the version it was built for: ${o.roms.map(r => version(r.label)).join(', or ')}. ${f.name} is something else.`);
+  }
+  o.pack ??= await openPackUrl(o.base); const rom = buildRom(bytes, new Uint8Array(await (await o.pack.file(o.pack.json.addon.file)).arrayBuffer())); if (!rom) throw new Error('This add-on only works on this site.');
+  download(rom.name, rom.data); toast(`Saved as ${rom.name}. Open it in another emulator, or copy it to a flash cartridge.`);
+});
 const resume = () => { view('play'); engine.play(); };
 addEventListener('popstate', route); addEventListener('hashchange', route);
 
@@ -84,7 +95,7 @@ async function openRom(name, bytes) {
   S.due = null; if (pick.length && S.view !== 'studio') { await usePacks(pick, { remember: !!asked && asked !== top }); setMode('hd'); if (!chosen && !asked && fits.length > 1) toast(`${pick[0].name} is on, the best rated of ${fits.length}. You can choose another one under Remasters.`); } else { S.due = pick; /* when leaving the Studio */ drawSide(); }
   $('#screen').focus();
 }
-const own = (pack, bytes) => ({ id: 'mine:' + pack.json.id, name: pack.json.name, author: pack.json.author, version: pack.json.version, licence: pack.json.licence, style: pack.json.style, coverage: pack.json.coverage, stages: pack.json.stages, cheats: pack.json.cheats, addon: pack.json.addon?.name, exact: pack.json.roms.some(r => r.sha256 === S.rom.sha), mine: true, pack, bytes });
+const own = (pack, bytes) => ({ id: 'mine:' + pack.json.id, name: pack.json.name, author: pack.json.author, version: pack.json.version, licence: pack.json.licence, style: pack.json.style, coverage: pack.json.coverage, stages: pack.json.stages, cheats: pack.json.cheats, addon: pack.json.addon?.name, cartridge: !!pack.json.addon?.rom, exact: pack.json.roms.some(r => r.sha256 === S.rom.sha), mine: true, pack, bytes });
 function remember(d) { S.mem = { ...S.mem, ...d }; return db.put('games', S.rom.sha, S.mem).catch(() => {}); }
 async function keepSram() { if (!S.rom || !engine.loaded) return; const d = await engine.call('sram').catch(() => null); if (d && d.some(v => v !== 0xff && v)) await remember({ sram: d }); }
 
@@ -141,6 +152,7 @@ function drawSide() {
         i < 0 ? h('button', { class: 'main', onclick: guard(async () => { await usePacks([o]); setMode('hd'); }) }, 'Use this') : null,
         i < 0 && on.length ? h('button', { onclick: guard(() => usePacks([...on, o])), title: 'Keeps the current remaster and uses this one for anything it leaves out' }, 'Fill gaps with this') : null,
         i >= 0 && on.length > 1 && i > 0 ? h('button', { onclick: guard(() => usePacks([o, ...on.filter(p => p !== o)])) }, 'Put on top') : null,
+        o.cartridge && o.exact ? h('button', { onclick: makeRom(o), title: `The game with ${o.addon}, for flash cartridges and other emulators. In the original graphics.` }, 'Download extended ROM') : null,
         i >= 0 ? h('button', { onclick: guard(() => usePacks(on.filter(p => p !== o))) }, 'Stop using') : null,
         o.discussion ? h('a', { href: o.discussion, target: '_blank', rel: 'noopener' }, 'Rate on GitHub') : null,
         o.mine ? h('button', { class: 'link danger', onclick: guard(async () => { S.options = S.options.filter(p => p !== o); await usePacks(on.filter(p => p !== o)); await remember({ own: S.options.filter(p => p.mine).map(p => p.bytes) }); }) }, 'Remove') : null));

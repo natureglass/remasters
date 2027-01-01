@@ -1,6 +1,6 @@
 // A remaster in progress: merging scans, exporting sheets to paint, importing art, building the pack.
 import { paint } from './scan.js';
-import { FORMAT, zipPack, checkPack, stagesFrom, openCodes } from '../hd/pack.js';
+import { FORMAT, zipPack, checkPack, stagesFrom, openCodes, readAddon } from '../hd/pack.js';
 import { partOf } from '../hd/effects.js';
 import { zipSync, unzipSync, strToU8, strFromU8 } from '../../vendor/fflate.js';
 
@@ -208,7 +208,7 @@ export async function buildPack(p, { sheets = false } = {}) {
   if (t.length) { const L = tileLayout(t.length, S), refs = [], list = []; t.forEach((x, i) => { const c = [...Array(16)].map((_, k) => { if (!k || !x.px.includes(k)) return null; const o = (x.pal * 16 + k) * 3; return [0, 1, 2].map(j => x.palette[o + j].toString(16).padStart(2, '0')).join(''); }), key = c.join(); let r = refs.findIndex(q => q.join() === key); if (r < 0) r = refs.push(c) - 1; list.push([x.h, ...L.at(i), r]); }); const [b, x] = await (sheets ? packed : async c => [await toBlob(c), 'png'])(await tileSheet(t, S)); files['img/tiles.' + x] = b; json.tiles = { image: 'img/tiles.' + x, colors: refs, list }; }
   if (fx.length) json.effects = fx; if (p.atmosphere?.length) json.atmosphere = structuredClone(p.atmosphere); const area = displayArea(p); if (area) json.area = area; if (p.cpu) json.cpu = p.cpu;
   const stages = p.stages || stagesFrom(p.segs, p.known?.levels); if (stages) json.stages = stages; if (p.cheats?.length) json.cheats = p.cheats;
-  if (p.addon) { const n = `addon/${slug(p.addon.name)}.addon`; json.addon = { name: p.addon.name, file: n }; files[n] = new Blob([p.addon.bytes]); }
+  if (p.addon) { const n = `addon/${slug(p.addon.name)}.addon`; json.addon = { name: p.addon.name, file: n, ...(readAddon(p.addon.bytes).rom ? { rom: true } : {}) }; files[n] = new Blob([p.addon.bytes]); }
   if (sheets && p.preview) files[p.preview.type === 'image/webp' ? 'preview.webp' : 'preview.png'] = p.preview;
   p.music.forEach((x, i) => { if (!x.blob || !x.when) return; const n = `music/${i + 1}-${slug(x.name)}.${x.ext}`; files[n] = x.blob; json.music.push({ name: x.name, file: n, when: x.when, mute: x.mute, volume: x.volume, loop: x.loop !== false }); });
   return { json, files, file: async n => files[n] };
