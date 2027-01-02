@@ -66,8 +66,8 @@ Particles that go with a sprite: they are drawn by the player and need no pictur
 - **on**, for an explosion: `appear` (when the sprite shows up, the default) or `gone` (when it disappears, but not when it leaves the screen).
 - **size**: 1 is about as large as the sprite. **time**: how long it lasts, in game frames. For a glow, how fast it pulses. **strength**: how bright a glow is, 0 to 2.
 - **angle**, for a trail: which way it always leaves the sprite. For an engine, use a flame. 0 is up, 90 right, 180 down. Without it, the trail goes against the direction of flight. With `"smoke": false` it is only a flame. **rough**, for a trail: 1 is a wild fire (the default), 0 an even streak of light, which suits small things such as bullets. Below 1, a trail is drawn along the way the thing went, so it is as bright in every frame, also when the game moves things only now and then. **square**, for a trail: 0 is a drop with a round head and a pointed tail (the default), 1 a bar with a flat head that stays as wide as it is, for laser beams.
-- For a **flame**: **angle** (0 up, 90 right, 180 down; 180 without it) is the way it goes on the picture as it is in `pieces`. When the game flips the sprite, the flame is flipped along. **long** and **wide** are its size in pixels of the game, **rough** how much it flickers (0 to 1, 0.5 without it), and **bend** how much it leans back when its object moves (0 to 1, 0.15 without it; 0 is stiff). A trail stays behind in the air, a flame stays on its object.
-- **x** and **y**: move the effect, in pixels of the game. Without them it comes from the middle of what is drawn in the sprite. To the right and down are positive, and a flipped sprite flips them too.
+- For a **flame**: **angle** (0 up, 90 right, 180 down; 180 without it) is the way it goes on the picture as it is in `pieces`. When the game flips the sprite, the flame is flipped along. **long** and **wide** are its size in pixels of the game, **rough** how much it flickers (0 to 1, 0.5 without it), and **bend** how much it leans back when its object moves (0 to 1, 0.15 without it; 0 is stiff). A trail stays behind in the air, a flame stays on its object. With `"fill": true` it is as long as the sprite, plus **long**, and starts at the back edge of it: for a flamethrower that the game builds from pieces.
+- **x** and **y**: move the effect, in pixels of the game. Without them it comes from the middle of what is drawn in the sprite, or from `"center": [x, y]` of its frame, for the few that need another point. To the right and down are positive, and a flipped sprite flips them too.
 - **colors**: hot, middle and cool. **hide**: don't show the sprite itself.
 
 An object that is only there for its effect needs no `hd` in its frames: the game's own sprite stays, or the art of a remaster further down when several are in use. Effects are drawn on the layer of their sprite, so scenery in front stays in front. They follow the frame counter of the game, so they stop when the game does. When there are more than the device can take, the oldest go first.
@@ -95,12 +95,23 @@ A list. The player takes the first one whose **when** fits (written as for [musi
 | `fog` | Between the far layer and the near one | `color`, `strength` 0 to 1.5, `front` (how much of it is also in front) 0 to 1, `speed`, `rise` (0 down, 0.5 sideways, 1 up) |
 | `beams` | Light from above | `color`, `strength` 0 to 2, `from` (x of where they come from), `speed` |
 | `specks` | Small things in the air, behind the sprites | `kind`: `spores`, `fireflies`, `embers`, `dust` or `bubbles`; `color`, `strength`, `size`, `speed` |
-| `storm` | Lightning behind the far layer | `color`, `strength`, `every` (seconds, on average, 1 or more) |
+| `storm` | Lightning behind the far layer | `color`, `strength`, `every` (seconds, on average, 1 or more), `lit` 0 to 3 (how much it lights up the far layer) |
+| `sun` | Rises behind the planet when there is one, and lights the far layer around it | `color`, `strength` 0 to 2; `x`, `y` without a planet |
+| `meteors` | Faint ones, behind everything | `color`, `strength` 0 to 2, `every` (seconds, on average) |
+| `lava` | Glowing streams where the background is black, and light from below on the layers | `colors` (colour, hottest), `strength` 0 to 2, `speed` |
+| `sway` | The far layer moves gently, as in water. The near layer never does: players have to see where it is | `strength` 0 to 3, `speed` |
+| `pulse` | Waves of light run through the far layer | `color`, `strength` 0 to 2, `every` (pixels from one to the next, 60 to 500), `speed` |
+| `glow`, `glow2` | All places in one colour shine by themselves | `of` (that colour, in its brightest shade), `near` 0.02 to 1.5 (how different a colour may be), `on`: `scenery` (near layer), `background` (far layer) or `both`; `color` of the light, `strength` 0 to 3, `beat` 0 to 1 (gets dim and bright), `speed` |
+| `wormhole` | A hole to another sky. It bends the stars and the far layer around it, and nothing of the far layer is in front of it | `colors` (sky behind it, its second colour, light around it), `strength` 0 to 1.5, `x`, `y`, `size` in pixels of the game, `speed` |
+| `waves` | Waves of time: everything that drifts slows down and breaks loose, and a ring runs out from the wormhole, or the middle. Behind it the background is in another age: the first colour, then the second, then as it was | `colors` (two ages), `strength` 0 to 1.5, `every` (seconds, 5 or more), `front` 0 to 1.5 (how much the ring moves ships and walls too, only in the picture) |
+| `echo` | Whatever moves leaves three ghosts of where it was. Shots and particles don't, so that nobody has to avoid a ghost | `color`, `strength` 0 to 1.5, `length` (pictures of the game from one to the next, 2 to 15) |
+| `lamps` | Small lamps on the far layer, where it is solid. Some blink | `colors` (three), `strength` 0 to 2, `amount` 0 to 2, `speed` |
+| `steam` | Comes out of the near layer now and then, where there is room | `color`, `strength` 0 to 1.5, `every` (seconds, on average) |
 | `light` | [Effects](#effects) light up the layers around them | `dark` (how dark it is without) 0 to 0.95, `strength` 0 to 3 |
 | `glitter` | The brightest spots of the near layer flash up | `strength` 0 to 1 |
 | `shadow` | The near layer casts a soft shadow on what is behind it | `strength` 0 to 1 |
 
-Fades of the game fade it too. Players can switch it off under HD options. When remasters are stacked, the first one that has an atmosphere counts.
+When another one in the list fits, for example because a guardian is there, the first turns into it within one and a half seconds: what both have changes little by little, the rest fades. Fades of the game fade it too. Players can switch it off under HD options. When remasters are stacked, the first one that has an atmosphere counts.
 
 ## scenes
 

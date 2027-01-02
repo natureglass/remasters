@@ -98,7 +98,7 @@ export class Matcher {
         if (!best || dist < best.dist) best = { F, fl, ox, oy, got, dist };
       }
       if (!best) continue;
-      best.got.forEach(t => used.add(t)); if (best.F.fx && !best.F.mid && best.got.length === best.F.pieces.length) best.F.mid = middle(c, best);
+      best.got.forEach(t => used.add(t)); if (best.F.fx && !best.F.mid && best.got.length === best.F.pieces.length) best.F.mid = best.F.frame.center ? [...best.F.frame.center, ...best.F.frame.size] : middle(c, best);
       const front = best.got.reduce((a, b) => a.order < b.order ? a : b);
       out.push({ F: best.F, fl: best.fl, x: best.ox, y: best.oy, order: front.order, prio: front.prio, pal: s.pal, orders: best.got.map(t => t.order) });
     }
@@ -157,7 +157,7 @@ export class Matcher {
       if (!best) { this.where.delete(p); continue; }
       best.good = prev?.S === best.S ? (best.bad ? prev.good : (prev.good || 0) + 1) : 0; if (at >= 0 && prev) best.lost = prev.lost; this.where.set(p, best);
       const { S, f } = best, cells = [];
-      for (const { b, R, dc } of f.bands) for (const q of b.row) { const C = q.i + dc, t = S.get(R, C); if (q.dot && !q.k) continue; /* a star in front of nothing: let the game draw it */ if (t === -2 && q.k) cells.push(q.cell, C, R, q.pal, 1); else if (t >= 0 && t === S.id(q)) cells.push(q.cell, C, R, q.pal, 0); }
+      for (const { b, R, dc } of f.bands) for (const q of b.row) { const C = q.i + dc, t = S.get(R, C); if (q.dot && !q.k) { if (t >= 0 && t === S.id(q)) cells.push(q.cell, C, R, q.pal, 1); continue; } /* a star in front of nothing: the game draws it, and the art of this place goes behind it */ if (t === -2 && q.k) cells.push(q.cell, C, R, q.pal, 1); else if (t >= 0 && t === S.id(q)) cells.push(q.cell, C, R, q.pal, 0); }
       out[p] = { S, list: cells };
     }
     return out;
@@ -179,7 +179,7 @@ export class Matcher {
 function middle(c, { F, fl, ox, oy, got }) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const [W, H] = F.frame.size;
   for (const s of got) for (let y = 0; y < s.h * 8; y++) for (let x = 0; x < s.w * 8; x++) if (c.pixel(0, (s.tile + (x >> 3) * s.h + (y >> 3)) & 0x7ff, x & 7, y & 7)) { const X = s.x - ox + (s.hf ? s.w * 8 - 1 - x : x), Y = s.y - oy + (s.vf ? s.h * 8 - 1 - y : y); x0 = Math.min(x0, X); x1 = Math.max(x1, X + 1); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y + 1); }
-  if (x1 < x0) return [W / 2, H / 2]; const x = (x0 + x1) / 2, y = (y0 + y1) / 2; return [fl & 1 ? W - x : x, fl & 2 ? H - y : y];
+  if (x1 < x0) return [W / 2, H / 2, W, H]; const x = (x0 + x1) / 2, y = (y0 + y1) / 2; return [fl & 1 ? W - x : x, fl & 2 ? H - y : y, x1 - x0, y1 - y0];
 }
 
 function paletteDistance(ref, c, s) {
