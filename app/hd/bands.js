@@ -69,3 +69,15 @@ export function place(list, map, prev) {
   out.score = out.known ? out.hit / out.known : 0;
   return out;
 }
+
+// How far the two layers scrolled from one picture to the next, in pixels: [[x, y] of the near one, [x, y] of the far one].
+// Positive is where the camera went. null at the first picture and after a jump, such as a new level.
+const wrapTo = (v, n) => ((v + n / 2) % n + n) % n - n / 2;
+export class Scroll {
+  step(c, dt) {
+    const o = (Math.min(c.h - 1, 60)) * 16, a = c.lines[o + 13], b = c.lines[o + 14], v = c.lines[o + 15], columns = (c.lines[15] & 0x8000) !== 0, at = [a & 1023, columns ? 0 : a >> 10 | (v & 31) << 6, b & 1023, columns ? 0 : b >> 10 | (v >> 5 & 31) << 6], was = this.at; this.at = at;
+    if (!was || dt <= 0 || dt >= 8) return null;
+    const d = at.map((q, i) => wrapTo(q - was[i], i & 1 ? 2048 : 1024)), lim = 9 * dt + 3, small = q => Math.abs(q) <= lim ? q : 0, tile = q => { const e = wrapTo(q, 16); return Math.abs(q) > lim && Math.abs(q) < 24 && Math.abs(e) <= lim ? e : small(q); }; // some games draw their near layer anew, one block further, instead of scrolling on
+    return [[-tile(d[0]) || 0, tile(d[1])], [-small(d[2]) || 0, small(d[3])]];
+  }
+}

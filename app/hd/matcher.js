@@ -58,7 +58,7 @@ export class Matcher {
   // way: how far to draw each sprite from its place, for smooth motion. An object goes as one, the way most of it goes, by size: the flames of a ship don't steer it.
   frame(c, ram, way) {
     this.ram = ram;
-    const objects = this.objects(c); if (way) for (const o of objects) { const n = new Map(); let best = 0; for (const k of o.orders) { const x = way.spr[k * 2], y = way.spr[k * 2 + 1], v = x + ',' + y, s = c.sprites()[k], m = (n.get(v) || 0) + (s ? s.w * s.h : 1); n.set(v, m); if (m > best) { best = m; o.dx = x; o.dy = y; } } } return { objects, effects: this.effects.frame(c.frame, objects, c.w, c.h), planes: this.planes(c), tiles: this.tileTable(c) };
+    const objects = this.objects(c); if (way) for (const o of objects) { const n = new Map(); let best = 0; for (const k of o.orders) { const x = way.spr[k * 2], y = way.spr[k * 2 + 1], v = x + ',' + y, s = c.sprites()[k], m = (n.get(v) || 0) + (s ? s.w * s.h : 1); n.set(v, m); if (m > best) { best = m; o.dx = x; o.dy = y; } } } return { objects, effects: this.effects.frame(c.frame, objects, c.w, c.h, c), planes: this.planes(c), tiles: this.tileTable(c) };
   }
 
   // every tile that is in the console's memory now, whether it is on the screen or not

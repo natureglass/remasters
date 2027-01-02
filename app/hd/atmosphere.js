@@ -3,6 +3,7 @@
 // It needs no pictures and knows nothing about the game: it goes by the layers that every game has. The player draws it
 // between them (see AIR_FS below and compositor.js). Time is the frame counter of the game, so it stops when the game does.
 import { whenTrue } from './pack.js';
+import { Scroll } from './bands.js';
 import { LINES, SLOTS } from '../capture.js';
 import { SMOKE, SPARK, RING, FLASH, JET, GLOW } from './effects.js';
 
@@ -65,7 +66,7 @@ export class Atmosphere {
     this.light = new Float32Array(GW * GH * 4); this.a = new Float32Array(GW * GH * 3); this.b = new Float32Array(GW * GH * 3);
     this.kernels = [[1.9, 3.2], [5.6, 22]].map(([s, k]) => { const n = Math.ceil(s * 2.6), l = Array.from({ length: n * 2 + 1 }, (_, i) => Math.exp(-(((i - n) / s) ** 2) / 2)), sum = l.reduce((a, b) => a + b, 0); return { n, k, l: l.map(v => v / sum) }; }); this.reset();
   }
-  reset() { this.last = null; this.now = null; this.k = 0; this.peak = 200; this.lit = 70; this.seen = 1; this.shown = false; this.time = 0; this.far = [0, 0]; this.near = [0, 0]; this.goal = [0, 0]; this.was = null; this.next = 1; this.bolt = null; this.run = {}; this.count = 0; this.from = null; this.way = 1; this.jets = []; this.puff = 1; this.stars = []; this.fall = 2; this.raw = [0, 0]; this.flow = 1; this.wave = { at: 5, n: 0, go: null, r: -99 }; }
+  reset() { this.last = null; this.now = null; this.k = 0; this.peak = 200; this.lit = 70; this.seen = 1; this.shown = false; this.time = 0; this.far = [0, 0]; this.near = [0, 0]; this.goal = [0, 0]; this.scroll = null; this.next = 1; this.bolt = null; this.run = {}; this.count = 0; this.from = null; this.way = 1; this.jets = []; this.puff = 1; this.stars = []; this.fall = 2; this.raw = [0, 0]; this.flow = 1; this.wave = { at: 5, n: 0, go: null, r: -99 }; }
 
   // packs: as the matcher has them. fx: the particles of this frame. Gives what the shader needs, or null.
   frame(c, ram, packs, fx) {
@@ -83,12 +84,9 @@ export class Atmosphere {
   }
   // How the layers moved: the far one, or the near one when that is all that moves. Smoothed, because games move in steps.
   travel(c, dt) {
-    const o = (Math.min(c.h - 1, 60)) * 16, a = c.lines[o + 13], b = c.lines[o + 14], v = c.lines[o + 15], columns = (c.lines[15] & 0x8000) !== 0, at = [a & 1023, columns ? 0 : a >> 10 | (v & 31) << 6, b & 1023, columns ? 0 : b >> 10 | (v >> 5 & 31) << 6];
-    if (this.was && dt > 0 && dt < 8) {
-      const d = at.map((q, i) => { const n = i & 1 ? 2048 : 1024, e = mod(q - this.was[i] + n / 2, n) - n / 2; return e; }), lim = 9 * dt + 3, small = q => Math.abs(q) <= lim ? q : 0, tile = q => { const e = mod(q + 8, 16) - 8; return Math.abs(q) > lim && Math.abs(q) < 24 && Math.abs(e) <= lim ? e : small(q); }; // some games draw their near layer anew, one block further, instead of scrolling on
-      const A = [-tile(d[0]), tile(d[1])], B = [-small(d[2]), small(d[3])], F = B[0] || B[1] ? B : [A[0] / 2, A[1] / 2]; this.goal[0] += F[0]; this.goal[1] += F[1]; this.near[0] += A[0]; this.near[1] += A[1];
-    }
-    this.was = at; this.raw = [mod(-at[2], 1024), mod(at[3], 1024)]; const k = 1 - 0.86 ** dt; for (const i of [0, 1]) this.far[i] += (this.goal[i] - this.far[i]) * k; this.step = dt / 60;
+    const d = (this.scroll ??= new Scroll()).step(c, dt), { at } = this.scroll;
+    if (d) { const [A, B] = d, F = B[0] || B[1] ? B : [A[0] / 2, A[1] / 2]; this.goal[0] += F[0]; this.goal[1] += F[1]; this.near[0] += A[0]; this.near[1] += A[1]; }
+    this.raw = [mod(-at[2], 1024), mod(at[3], 1024)]; const k = 1 - 0.86 ** dt; for (const i of [0, 1]) this.far[i] += (this.goal[i] - this.far[i]) * k; this.step = dt / 60;
   }
   // Waves of time: everything that drifts slows down until it nearly stands still, then it breaks loose, and a ring runs out
   // from the middle. What it has passed is in another age: the next of the colours, and after those the first look again.
